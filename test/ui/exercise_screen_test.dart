@@ -130,9 +130,14 @@ void main() {
 
   testWidgets('заметка сохраняется вместе с подходом', (t) async {
     await open(t, pulldown);
+    Future<void> showNote() => t.scrollUntilVisible(
+        find.byKey(const Key('note')), 200,
+        scrollable: find.byType(Scrollable).first);
+    await showNote();
     await t.enterText(find.byKey(const Key('note')), 'у стены');
     await tapText(t, 'Готово — подход 1');
     expect((await today(pulldown)).single.note, 'у стены');
+    await showNote();
     expect(t.widget<TextField>(find.byKey(const Key('note'))).controller!.text, '');
   });
 

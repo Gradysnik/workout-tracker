@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../timer/timer_controller.dart';
 import '../format.dart';
 
-/// Идущий таймер: остаток, «+30 с» и «Стоп». Без таймера не занимает места.
+/// Идущий таймер: остаток, пауза, «+30 с» и «Стоп». Без таймера не занимает места.
 class TimerPanel extends ConsumerStatefulWidget {
   const TimerPanel({super.key, this.onStop});
 
@@ -55,6 +55,14 @@ class _TimerPanelState extends ConsumerState<TimerPanel> {
               Expanded(
                 child: Text(formatClock(left),
                     style: theme.textTheme.headlineSmall),
+              ),
+              IconButton(
+                key: const Key('timer-pause'),
+                tooltip: timer.paused == null ? 'Пауза' : 'Дальше',
+                onPressed:
+                    timer.paused == null ? controller.pause : controller.resume,
+                icon: Icon(
+                    timer.paused == null ? Icons.pause : Icons.play_arrow),
               ),
               TextButton(
                 onPressed: () => controller.extend(const Duration(seconds: 30)),

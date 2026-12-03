@@ -25,16 +25,75 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets('отсчёт идёт от значения поля, по окончании поле не меняется', (t) async {
+  Future<List<JournalRow>> logged() => h.journal.rowsOn(nov(17));
+  Future<void> expire(WidgetTester t, Duration d) async {
+    await t.pump(d);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('по окончании подход записывается сам и начинается отдых', (t) async {
     await open(t, plank);
     await tapOn(t, startButton);
     expect(find.descendant(of: panel, matching: find.text('0:40')), findsOneWidget);
     expect(startButton, findsNothing);
-    await t.pump(const Duration(seconds: 41));
-    await t.pumpAndSettle();
-    expect(panel, findsNothing);
-    expect(value(t, 'seconds'), '40');
+    await expire(t, const Duration(seconds: 41));
+    expect((await logged()).map((r) => (r.setNo, r.seconds)), [(1, 40)]);
+    expect(find.text('Готово — подход 2'), findsOneWidget);
+    // Отдых начинается, даже если автозапуск после «Готово» выключен.
+    expect(find.descendant(of: panel, matching: find.text('Отдых')), findsOneWidget);
     expect(h.signal.plays, hasLength(1));
+    await expire(t, const Duration(minutes: 4));
+    expect(await logged(), hasLength(1));
+  });
+
+  testWidgets('кардио записывается с ккал и заметкой, введёнными во время отсчёта', (t) async {
+    await open(t, rowing);
+    await tapOn(t, startButton);
+    final kcal = find.descendant(
+        of: find.byKey(const Key('stepper-kcal')), matching: find.byIcon(Icons.add));
+    await tapOn(t, kcal);
+    await t.scrollUntilVisible(find.byKey(const Key('note')), 200,
+        scrollable: find.byType(Scrollable).first);
+    await t.enterText(find.byKey(const Key('note')), 'легко');
+    await expire(t, const Duration(minutes: 6));
+    final row = (await logged()).single;
+    expect((row.minutes, row.kcal, row.note), (5.0, 72, 'легко'));
+  });
+
+  testWidgets('последний подход тренировки: без отдыха, открывается итог', (t) async {
+    await h.program.replace(const [rowing], const []);
+    await open(t, rowing);
+    await tapOn(t, startButton);
+    await expire(t, const Duration(minutes: 6));
+    expect(find.byKey(const Key('summary-title')), findsOneWidget);
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('пауза замораживает отсчёт, «Дальше» продолжает', (t) async {
+    await open(t, plank);
+    await tapOn(t, startButton);
+    await t.pump(const Duration(seconds: 10));
+    await tapOn(t, find.byKey(const Key('timer-pause')));
+    expect(h.signal.screenOn, isFalse);
+    await expire(t, const Duration(minutes: 5));
+    expect(find.descendant(of: panel, matching: find.text('0:30')), findsOneWidget);
+    expect(await logged(), isEmpty);
+    await tapOn(t, find.byKey(const Key('timer-pause')));
+    expect(h.signal.screenOn, isTrue);
+    await expire(t, const Duration(seconds: 31));
+    expect((await logged()).single.seconds, 40);
+  });
+
+  testWidgets('«+30 с» и «Стоп» на паузе', (t) async {
+    await open(t, plank);
+    await tapOn(t, startButton);
+    await t.pump(const Duration(seconds: 10));
+    await tapOn(t, find.byKey(const Key('timer-pause')));
+    await tapOn(t, find.text('+30 с'));
+    expect(find.descendant(of: panel, matching: find.text('1:00')), findsOneWidget);
+    await t.pump(const Duration(minutes: 2));
+    await tapOn(t, find.text('Стоп'));
+    expect(value(t, 'seconds'), '10');
   });
 
   testWidgets('досрочный «Стоп» подставляет прошедшие секунды', (t) async {
@@ -75,10 +134,9 @@ void main() {
     expect(find.descendant(of: panel, matching: find.text('Упражнение')), findsOneWidget);
   });
 
-  for (final wait in [const Duration(seconds: 10), const Duration(seconds: 90)]) {
-    testWidgets('возврат на экран через ${wait.inSeconds} с: поле хранит заданное', (t) async {
+  for (final wait in [const Duration(seconds: 10), const Duration(seconds: 50)]) {
+    testWidgets('уход с экрана на ${wait.inSeconds} с: отсчёт идёт и записывается', (t) async {
       await h.pump(t, const Scaffold(body: TodayScreen()));
-      h.today = nov(17);
       await h.program.replace(const [plank], const []);
       await t.pumpAndSettle();
       await tapOn(t, find.text('Планка'));
@@ -86,11 +144,16 @@ void main() {
       await tapOn(t, startButton);
       await t.pageBack();
       await t.pumpAndSettle();
-      await t.pump(wait);
+      await expire(t, wait);
       await tapOn(t, find.text('Планка'));
-      expect(value(t, 'seconds'), '45');
-      expect(panel, wait.inSeconds < 45 ? findsOneWidget : findsNothing);
-      if (wait.inSeconds < 45) await tapOn(t, find.text('Стоп'));
+      if (wait.inSeconds < 45) {
+        expect(value(t, 'seconds'), '45');
+        expect(panel, findsOneWidget);
+        await tapOn(t, find.text('Стоп'));
+      } else {
+        expect((await logged()).single.seconds, 45);
+        expect(find.text('Готово — подход 2'), findsOneWidget);
+      }
     });
   }
 

@@ -124,4 +124,15 @@ void main() {
     await tapText(t, 'Готово — подход 1');
     expect(panel, findsOneWidget);
   });
+
+  testWidgets('таймер отдыха стоит над «Готово», заметка — в самом низу', (t) async {
+    await open(t, pulldown);
+    final restY = t.getCenter(find.byKey(const Key('rest-start'))).dy;
+    expect(restY, lessThan(t.getCenter(find.text('Готово — подход 1')).dy));
+    await t.scrollUntilVisible(find.byKey(const Key('note')), 200,
+        scrollable: find.byType(Scrollable).first);
+    await t.pumpAndSettle();
+    expect(t.getCenter(find.byKey(const Key('note'))).dy,
+        greaterThan(t.getCenter(find.byKey(const Key('finish-exercise'))).dy));
+  });
 }

@@ -10,6 +10,7 @@ import '../domain/finished.dart';
 import '../domain/models.dart';
 import '../domain/prefill.dart';
 import '../providers.dart';
+import '../timer/timed_set.dart';
 import '../timer/timer_controller.dart';
 import '../timer/timer_settings.dart';
 import 'format.dart';
@@ -76,6 +77,14 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   var _planExpanded = false;
 
   ProgramExercise get _ex => widget.exercise;
+
+  @override
+  void initState() {
+    super.initState();
+    // Заметка, набранная во время ещё идущего отсчёта.
+    final running = ref.read(timerProvider);
+    if (running?.owner == _timerOwner) _note.text = running?.job?.note ?? '';
+  }
 
   @override
   void dispose() {
@@ -188,9 +197,24 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     if (mine && _editing == null) setState(() => _fillElapsed(elapsed));
   }
 
-  void _startExerciseTimer() => ref
-      .read(timerProvider.notifier)
-      .start(TimerKind.exercise, owner: _timerOwner, total: _fieldDuration);
+  void _startExerciseTimer() => ref.read(timerProvider.notifier).start(
+      TimerKind.exercise,
+      owner: _timerOwner,
+      total: _fieldDuration,
+      job: TimedSet(
+          exercise: _ex,
+          date: widget.date,
+          kcal: _kcal.round(),
+          note: _note.text));
+
+  /// Отсчёт записал подход сам: форма переходит к следующему.
+  void _onAutoRecord(AutoRecord? record) {
+    if (record == null || record.owner != _timerOwner) return;
+    if (_editing == null) _resetForm();
+    if (record.openSummary && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      _openSummary(replace: false);
+    }
+  }
 
   Duration get _fieldDuration => Duration(
       seconds: _ex.type == ExerciseType.timed
@@ -441,6 +465,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(autoRecordProvider, (_, record) => _onAutoRecord(record));
     final rows = ref.watch(_rowsProvider(
         (key: exerciseKey(_ex.name), date: dateOnly(widget.date))));
     return Scaffold(
@@ -490,6 +515,10 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
       final timed =
           ref.read(timerProvider.notifier).exerciseTotal(_timerOwner);
       if (timed != null) _fillElapsed(timed);
+      final job = ref.read(timerProvider)?.job;
+      if (job != null && _isMine(ref.read(timerProvider))) {
+        _kcal = job.kcal.toDouble();
+      }
       _draftFor = target;
     }
 
@@ -596,13 +625,8 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               label: const Text('Старт'),
             ),
           ),
-        TextField(
-          key: const Key('note'),
-          controller: _note,
-          decoration: const InputDecoration(
-              labelText: 'Заметка', isDense: true, border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 12),
+        if (editing == null) _restControls(theme),
+        const SizedBox(height: 8),
         if (editing != null) ...[
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
@@ -661,10 +685,6 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
             ),
           ],
         ],
-        if (editing == null) ...[
-          const SizedBox(height: 8),
-          _restControls(theme),
-        ],
         if (editing == null && plan != null) ...[
           const SizedBox(height: 8),
           if (following.isNotEmpty)
@@ -691,6 +711,15 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
             child: Text(
                 mine.closed ? 'Вернуть в работу' : 'Закончить упражнение'),
           ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('note'),
+          controller: _note,
+          onChanged: (v) =>
+              ref.read(timerProvider.notifier).updateJob(_timerOwner, note: v),
+          decoration: const InputDecoration(
+              labelText: 'Заметка', isDense: true, border: OutlineInputBorder()),
+        ),
       ],
     );
   }
@@ -733,7 +762,12 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
                 step: 1,
                 integer: true,
                 label: 'ккал',
-                onChanged: (v) => setState(() => _kcal = v)),
+                onChanged: (v) {
+                  setState(() => _kcal = v);
+                  ref
+                      .read(timerProvider.notifier)
+                      .updateJob(_timerOwner, kcal: v.round());
+                }),
           ],
       };
 }
