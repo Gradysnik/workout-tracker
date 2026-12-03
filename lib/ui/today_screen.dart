@@ -7,6 +7,7 @@ import 'exercise_screen.dart';
 import 'format.dart';
 
 const doneColor = Color(0xFF4ADE80);
+const partialColor = Color(0xFFFACC15);
 
 class TodayScreen extends ConsumerWidget {
   const TodayScreen({super.key});
@@ -126,7 +127,10 @@ class _ExerciseTile extends StatelessWidget {
     final e = status.exercise;
     final best = bestText(status.last);
     final subtitle = status.today.isNotEmpty
-        ? formatSets(status.today)
+        ? [
+            if (status.partial) '${status.setsDone} из ${e.sets} подходов',
+            formatSets(status.today),
+          ].join(' · ')
         : [targetText(e), if (best != null) 'прошлый раз $best'].join(' · ');
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -135,7 +139,9 @@ class _ExerciseTile extends StatelessWidget {
         subtitle: Text(subtitle),
         trailing: status.done
             ? const Icon(Icons.check_circle, color: doneColor)
-            : const Icon(Icons.chevron_right),
+            : status.partial
+                ? const Icon(Icons.timelapse, color: partialColor)
+                : const Icon(Icons.chevron_right),
         onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => ExerciseScreen(exercise: e, date: date))),
       ),

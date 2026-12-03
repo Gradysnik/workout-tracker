@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:workout_tracker/sheets/sheet_codec.dart';
 import 'package:workout_tracker/sheets/sync_service.dart';
+import 'package:workout_tracker/timer/timer_settings.dart';
 import 'package:workout_tracker/ui/settings_screen.dart';
 
 import '../sheets/fake_gateway.dart';
@@ -19,6 +21,49 @@ void main() {
     await t.tap(find.text(text));
     await t.pumpAndSettle();
   }
+
+  Future<void> reveal(WidgetTester t, Finder f) async {
+    await t.scrollUntilVisible(f, 200, scrollable: find.byType(Scrollable).first);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> press(WidgetTester t, Finder f) async {
+    await reveal(t, f);
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('таймер отдыха: включение, длительность и разрешение', (t) async {
+    await h.pump(t, const SettingsScreen());
+    await press(t, find.text('Таймер отдыха'));
+    expect(h.signal.calls, ['permission']);
+    await reveal(t, find.text('3:00'));
+    await press(t, find.byKey(const Key('rest-plus')));
+    expect(find.text('3:15'), findsOneWidget);
+    await press(t, find.byKey(const Key('rest-minus')));
+    await press(t, find.byKey(const Key('rest-minus')));
+    final saved = await TimerSettings.load(h.meta);
+    expect((saved.restEnabled, saved.restSeconds), (true, 165));
+  });
+
+  testWidgets('сигнал: звук, вибрация, мелодия и проверка', (t) async {
+    await h.pump(t, const SettingsScreen());
+    await press(t, find.text('Колокол'));
+    await press(t, find.text('Вибрация'));
+    await press(t, find.text('Проверить сигнал'));
+    final saved = await TimerSettings.load(h.meta);
+    expect((saved.sound, saved.vibration, saved.tone), (true, false, AlertTone.bell));
+    expect(h.signal.calls.last, 'preview bell');
+    await press(t, find.text('Звук'));
+    expect((await TimerSettings.load(h.meta)).sound, isFalse);
+  });
+
+  testWidgets('без разрешения — предупреждение о фоновом сигнале', (t) async {
+    h.signal.permission = false;
+    await h.pump(t, const SettingsScreen());
+    await press(t, find.text('Таймер отдыха'));
+    expect(find.text('Сигнала в фоне не будет'), findsOneWidget);
+  });
 
   testWidgets('без синхронизации — пометка демо-режима', (t) async {
     await h.pump(t, const SettingsScreen());

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'data/stores.dart';
+import 'domain/finished.dart';
 import 'domain/exercise_key.dart';
 import 'domain/models.dart';
 import 'domain/today_selector.dart';
@@ -63,14 +64,29 @@ class SelectedWorkout extends Notifier<String?> {
 final selectedWorkoutProvider =
     NotifierProvider<SelectedWorkout, String?>(SelectedWorkout.new);
 
+/// Растёт при изменении отметок «закончено»: у MetaStore нет своих событий.
+class Marks extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+final marksProvider = NotifierProvider<Marks, int>(Marks.new);
+
 class ExerciseStatus {
-  const ExerciseStatus(this.exercise, this.today, this.last);
+  const ExerciseStatus(this.exercise, this.today, this.last,
+      {this.closed = false});
+
+  /// Закрыто вручную кнопкой «Закончить упражнение».
+  final bool closed;
   final ProgramExercise exercise;
   final List<JournalRow> today;
   final List<JournalRow> last;
 
   int get setsDone => today.map((r) => r.setNo).toSet().length;
-  bool get done => setsDone >= exercise.sets;
+  bool get done => closed || setsDone >= exercise.sets;
+  bool get partial => !done && setsDone > 0;
 }
 
 class TodayData {
@@ -120,9 +136,10 @@ List<ProgramExercise> exercisesOf(List<ProgramExercise> program, String workout)
 
 /// Упражнения тренировки [workout] на дату [date] с подходами этого дня
 /// и прошлой тренировки.
-Future<List<ExerciseStatus>> loadExercises(JournalStore journal,
+Future<List<ExerciseStatus>> loadExercises(JournalStore journal, MetaStore meta,
     List<ProgramExercise> program, String workout, DateTime date) async {
   final dayRows = await journal.rowsOn(date);
+  final finished = await loadFinished(meta, date);
   final result = <ExerciseStatus>[];
   for (final e in exercisesOf(program, workout)) {
     final key = exerciseKey(e.name);
@@ -130,6 +147,7 @@ Future<List<ExerciseStatus>> loadExercises(JournalStore journal,
       e,
       [for (final r in dayRows) if (exerciseKey(r.exercise) == key) r],
       await journal.lastSessionOf(key, before: date),
+      closed: finished.contains(key),
     ));
   }
   return result;
@@ -137,7 +155,9 @@ Future<List<ExerciseStatus>> loadExercises(JournalStore journal,
 
 final todayProvider = FutureProvider<TodayData>((ref) async {
   ref.watch(revisionProvider);
+  ref.watch(marksProvider);
   final journal = ref.watch(journalStoreProvider);
+  final meta = ref.watch(metaStoreProvider);
   final programStore = ref.watch(programStoreProvider);
   final date = ref.watch(todayDateProvider);
   final selected = ref.watch(selectedWorkoutProvider);
@@ -166,7 +186,7 @@ final todayProvider = FutureProvider<TodayData>((ref) async {
     workouts: workouts,
     workout: workout,
     choice: choice,
-    exercises: await loadExercises(journal, program, workout, date),
+    exercises: await loadExercises(journal, meta, program, workout, date),
   );
 });
 

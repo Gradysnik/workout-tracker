@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workout_tracker/domain/exercise_key.dart';
+import 'package:workout_tracker/domain/finished.dart';
 import 'package:workout_tracker/sheets/sync_service.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
 import 'package:workout_tracker/ui/today_screen.dart';
@@ -34,6 +36,27 @@ void main() {
         matching: find.text('4×8–10, дроп-сет · прошлый раз 60×10')), findsOneWidget);
     expect(find.descendant(of: tile('Гребной тренажёр'),
         matching: find.text('5 минут. · прошлый раз 5 мин · 71 ккал')), findsOneWidget);
+  });
+
+  testWidgets('начатое упражнение отмечено и показывает счёт подходов', (t) async {
+    await h.journal.upsert(jr(17, pulldown, 1, w: 60, r: 10));
+    await h.journal.upsert(jr(17, pulldown, 2, w: 60, r: 10));
+    await h.pump(t, const Scaffold(body: TodayScreen()));
+    expect(find.descendant(of: tile('Тяга верхнего блока'),
+        matching: find.byIcon(Icons.timelapse)), findsOneWidget);
+    expect(find.descendant(of: tile('Тяга верхнего блока'),
+        matching: find.text('2 из 4 подходов · 60×10 · 60×10')), findsOneWidget);
+    expect(find.byIcon(Icons.timelapse), findsOneWidget);
+  });
+
+  testWidgets('закрытое вручную упражнение — с галочкой и в счёте выполненных', (t) async {
+    await h.journal.upsert(jr(17, pulldown, 1, w: 60, r: 10));
+    await setFinished(h.meta, nov(17), exerciseKey(pulldown.name), true);
+    await h.pump(t, const Scaffold(body: TodayScreen()));
+    expect(find.descendant(of: tile('Тяга верхнего блока'),
+        matching: find.byIcon(Icons.check_circle)), findsOneWidget);
+    expect(find.byIcon(Icons.timelapse), findsNothing);
+    expect(find.textContaining('1 из 3 выполнено'), findsOneWidget);
   });
 
   testWidgets('выполненное упражнение отмечено галочкой и показывает сегодняшние подходы', (t) async {

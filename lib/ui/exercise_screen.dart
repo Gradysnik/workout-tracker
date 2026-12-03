@@ -4,15 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../domain/drop_set.dart';
 import '../domain/exercise_key.dart';
+import '../domain/finished.dart';
 import '../domain/models.dart';
 import '../domain/prefill.dart';
 import '../providers.dart';
+import '../timer/timer_controller.dart';
 import 'format.dart';
 import 'progress_screen.dart';
 import 'summary_screen.dart';
 import 'today_screen.dart' show doneColor;
 import 'widgets/stepper_field.dart';
+import 'widgets/timer_panel.dart';
 
 typedef _Rows = ({List<JournalRow> today, List<JournalRow> last});
 
@@ -34,9 +38,11 @@ final _planProvider = FutureProvider.autoDispose
     .family<List<ExerciseStatus>, ({String workout, DateTime date})>(
         (ref, arg) async {
   ref.watch(revisionProvider);
+  ref.watch(marksProvider);
+  final journal = ref.watch(journalStoreProvider);
+  final meta = ref.watch(metaStoreProvider);
   final program = await ref.watch(programStoreProvider).program();
-  return loadExercises(
-      ref.watch(journalStoreProvider), program, arg.workout, arg.date);
+  return loadExercises(journal, meta, program, arg.workout, arg.date);
 });
 
 /// Ввод подходов упражнения [exercise] за дату [date].
@@ -53,8 +59,14 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   final _note = TextEditingController();
   double _weight = 0, _reps = 0, _seconds = 0, _minutes = 0, _kcal = 0;
 
-  /// Номер подхода, для которого заполнены поля; null — нужно заполнить.
-  int? _draftFor;
+  /// Подход и часть, для которых заполнены поля; null — нужно заполнить.
+  (int, int)? _draftFor;
+
+  /// Форма дроп-части открыта кнопкой «+ часть дроп-сета».
+  var _manualDrop = false;
+
+  /// Подход, у которого от запланированной дроп-части отказались.
+  int? _skippedDrop;
 
   /// Редактируемая запись или null, если вводится новый подход.
   JournalRow? _editing;
@@ -103,19 +115,15 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   var _saving = false;
   Timer? _cooldown;
 
-  Future<void> _save(JournalRow Function(List<JournalRow> today) build) async {
-    if (_saving) return;
+  /// Возвращает false, если касание проигнорировано.
+  Future<bool> _save(JournalRow Function(List<JournalRow> today) build) async {
+    if (_saving) return false;
     _saving = true;
     try {
       final journal = ref.read(journalStoreProvider);
       // Номер подхода считается по свежим данным, а не по тому, что успел
       // нарисовать экран.
-      final key = exerciseKey(_ex.name);
-      final today = [
-        for (final r in await journal.rowsOn(dateOnly(widget.date)))
-          if (exerciseKey(r.exercise) == key) r
-      ];
-      await journal.upsert(build(today));
+      await journal.upsert(build(await _freshToday()));
       ref.read(syncRunnerProvider).schedule();
     } catch (_) {
       _saving = false;
@@ -123,32 +131,136 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     }
     _cooldown = Timer(
         const Duration(milliseconds: 500), () => _saving = false);
-    if (!mounted) return;
-    setState(() {
-      _editing = null;
-      _draftFor = null;
-      _note.clear();
-    });
+    if (mounted) _resetForm();
+    return true;
+  }
+
+  void _resetForm() => setState(() {
+        _editing = null;
+        _draftFor = null;
+        _manualDrop = false;
+        _note.clear();
+      });
+
+  Future<List<JournalRow>> _freshToday() async {
+    final key = exerciseKey(_ex.name);
+    return [
+      for (final r in await ref
+          .read(journalStoreProvider)
+          .rowsOn(dateOnly(widget.date)))
+        if (exerciseKey(r.exercise) == key) r
+    ];
+  }
+
+  static int _lastPartNo(List<JournalRow> rows, int setNo) => rows.fold<int>(
+      0, (m, r) => r.setNo == setNo && r.partNo > m ? r.partNo : m);
+
+  /// Номер дроп-части, которую прошлая тренировка велит сделать следом.
+  int? _plannedPart(List<JournalRow> today, List<JournalRow> last) {
+    final setNo = _lastSetNo(today);
+    if (!_ex.dropSet || setNo == 0 || setNo == _skippedDrop) return null;
+    final part = _lastPartNo(today, setNo) + 1;
+    return hasPlannedPart(last, setNo, part) ? part : null;
   }
 
   static int _lastSetNo(List<JournalRow> rows) =>
       rows.fold<int>(0, (m, r) => r.setNo > m ? r.setNo : m);
 
+  /// Идёт ли отсчёт этого упражнения.
+  bool _isMine(ActiveTimer? t) =>
+      t != null && t.kind == TimerKind.exercise && t.owner == _timerOwner;
+
+  void _fillElapsed(Duration d) {
+    if (_ex.type == ExerciseType.timed) {
+      _seconds = d.inSeconds.toDouble();
+    } else {
+      _minutes = (d.inSeconds / 6).round() / 10;
+    }
+  }
+
+  /// «Стоп» на панели: у своего отсчёта прошедшее время уходит в поле.
+  void _stopTimer() {
+    final controller = ref.read(timerProvider.notifier);
+    final mine = _isMine(ref.read(timerProvider));
+    final elapsed = controller.stop();
+    if (mine && _editing == null) setState(() => _fillElapsed(elapsed));
+  }
+
+  Future<void> _startExerciseTimer() => warnWithoutSignal(
+      ScaffoldMessenger.of(context),
+      ref.read(timerProvider.notifier).start(TimerKind.exercise,
+          owner: _timerOwner,
+          total: _fieldDuration,
+          title: 'Время вышло: ${_ex.name}'));
+
+  Duration get _fieldDuration => Duration(
+      seconds: _ex.type == ExerciseType.timed
+          ? _seconds.round()
+          : (_minutes * 60).round());
+
   Future<void> _saveNewSet() async {
-    await _save((today) => _row(const Uuid().v4(), _lastSetNo(today) + 1, 1));
+    if (_saving) return;
+    if (_isMine(ref.read(timerProvider))) _stopTimer();
+    ref.read(timerProvider.notifier).forget(_timerOwner);
+    if (await _save((today) =>
+        _row(const Uuid().v4(), _lastSetNo(today) + 1, 1))) {
+      await _afterSet();
+    }
+  }
+
+  Future<void> _saveDropPart() async {
+    if (await _save((today) {
+      final setNo = _lastSetNo(today);
+      return _row(const Uuid().v4(), setNo, _lastPartNo(today, setNo) + 1);
+    })) {
+      await _afterSet();
+    }
+  }
+
+  Future<void> _skipDrop(int setNo) async {
+    _skippedDrop = setNo;
+    _resetForm();
+    await _afterSet();
+  }
+
+  /// Подход закончен целиком (все запланированные части записаны или
+  /// пропущены). Если это конец тренировки — показываем итог.
+  Future<void> _afterSet() async {
     if (!mounted) return;
-    // Последний подход последнего упражнения — показываем итог тренировки.
+    final today = await _freshToday();
+    final last = await ref.read(journalStoreProvider).lastSessionOf(
+        exerciseKey(_ex.name),
+        before: dateOnly(widget.date));
+    if (!mounted || _plannedPart(today, last) != null) return;
     final plan = await _freshPlan();
     if (!mounted) return;
     final mine = plan.where(
         (s) => exerciseKey(s.exercise.name) == exerciseKey(_ex.name));
-    if (mine.any((s) => s.setsDone == _ex.sets) && plan.every((s) => s.done)) {
+    if (!plan.every((s) => s.done)) {
+      await _startRest();
+    } else if (mine.any((s) => s.setsDone == _ex.sets)) {
       _openSummary(replace: false);
     }
   }
 
+  String get _timerOwner =>
+      '${dateOnly(widget.date).toIso8601String().substring(0, 10)}|'
+      '${exerciseKey(_ex.name)}';
+
+  Future<void> _startRest() async {
+    final settings = await ref.read(timerSettingsProvider.future);
+    if (!mounted || !settings.restEnabled) return;
+    await warnWithoutSignal(
+        ScaffoldMessenger.of(context),
+        ref.read(timerProvider.notifier).start(TimerKind.rest,
+            owner: _timerOwner,
+            total: Duration(seconds: settings.restSeconds),
+            title: 'Отдых окончен'));
+  }
+
   Future<List<ExerciseStatus>> _freshPlan() async => loadExercises(
       ref.read(journalStoreProvider),
+      ref.read(metaStoreProvider),
       await ref.read(programStoreProvider).program(),
       _ex.workout,
       dateOnly(widget.date));
@@ -164,6 +276,24 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   void _openExercise(ProgramExercise e) =>
       Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
           builder: (_) => ExerciseScreen(exercise: e, date: widget.date)));
+
+  /// Закрывает упражнение при любом числе подходов (или возвращает в работу)
+  /// и после закрытия ведёт дальше по плану.
+  Future<void> _setClosed(bool closed) async {
+    final timer = ref.read(timerProvider.notifier);
+    if (_isMine(ref.read(timerProvider))) timer.stop();
+    timer.forget(_timerOwner);
+    await setFinished(ref.read(metaStoreProvider), dateOnly(widget.date),
+        exerciseKey(_ex.name), closed);
+    if (!mounted) return;
+    ref.read(marksProvider.notifier).bump();
+    if (!closed) return;
+    final following = _following(await _freshPlan());
+    if (!mounted) return;
+    following.isEmpty
+        ? _openSummary(replace: true)
+        : _openExercise(following.first);
+  }
 
   /// Невыполненные упражнения тренировки: сначала пропущенные и недоделанные
   /// (те, что стоят в плане раньше текущего), затем идущие после него.
@@ -191,10 +321,16 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
       return n == 0 ? 'пропущено' : 'недоделано: $n из ${e.sets}';
     }
 
-    final shown = _planExpanded ? following : following.take(3).toList();
+    String details(ProgramExercise e) => [
+          if (flag(e) != null) flag(e)!,
+          targetText(e),
+        ].join(' · ');
+
+    final first = following.first;
+    final rest = (_planExpanded ? following : following.take(3)).skip(1);
     return Card(
       key: const Key('up-next'),
-      margin: const EdgeInsets.only(top: 12),
+      margin: const EdgeInsets.only(top: 4),
       color: theme.colorScheme.surfaceContainerHigh,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -205,14 +341,36 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               child: Text('Далее по плану', style: theme.textTheme.titleSmall),
             ),
-            for (final e in shown)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: FilledButton.tonalIcon(
+                key: const Key('next-exercise'),
+                style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(60),
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 10),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16))),
+                onPressed: () => _openExercise(first),
+                icon: const Icon(Icons.skip_next),
+                label: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(first.name, overflow: TextOverflow.ellipsis),
+                    Text(details(first),
+                        style: theme.textTheme.bodySmall,
+                        overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ),
+            for (final e in rest)
               ListTile(
                 dense: true,
                 title: Text(e.name),
-                subtitle: Text([
-                  if (flag(e) != null) flag(e)!,
-                  targetText(e),
-                ].join(' · ')),
+                subtitle: Text(details(e)),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _openExercise(e),
               ),
@@ -232,21 +390,10 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     );
   }
 
-  Future<void> _saveDropPart() => _save((today) {
-        final setNo = _lastSetNo(today);
-        final parts = today.where((r) => r.setNo == setNo).length;
-        return _row(const Uuid().v4(), setNo, parts + 1);
-      });
-
   Future<void> _delete(JournalRow row) async {
     await ref.read(journalStoreProvider).delete(row.id);
     ref.read(syncRunnerProvider).schedule();
-    if (!mounted) return;
-    setState(() {
-      _editing = null;
-      _draftFor = null;
-      _note.clear();
-    });
+    if (mounted) _resetForm();
   }
 
   void _startEdit(JournalRow row) => setState(() {
@@ -263,6 +410,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     return Scaffold(
       // Название в теле экрана: длинные названия не помещаются в заголовок.
       appBar: AppBar(title: Text(_ex.workout)),
+      bottomNavigationBar: TimerPanel(onStop: _stopTimer),
       body: SafeArea(
         child: switch (rows) {
           AsyncValue(:final value?) => _body(context, value),
@@ -281,12 +429,32 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         today.fold<int>(0, (m, r) => r.setNo > m ? r.setNo : m);
     final nextSetNo = lastSetNo + 1;
 
-    if (_editing == null && _draftFor != nextSetNo) {
-      final d = prefillSet(
-          exercise: _ex, setNo: nextSetNo, today: today, lastSession: rows.last);
+    final planned = _plannedPart(today, rows.last);
+    final dropPart = planned ??
+        (_manualDrop && lastSetNo > 0
+            ? _lastPartNo(today, lastSetNo) + 1
+            : null);
+    final target = dropPart == null ? (nextSetNo, 1) : (lastSetNo, dropPart);
+
+    if (_editing == null && _draftFor != target) {
+      final d = dropPart == null
+          ? prefillSet(
+              exercise: _ex,
+              setNo: nextSetNo,
+              today: today,
+              lastSession: rows.last)
+          : prefillDropPart(
+              setNo: lastSetNo,
+              partNo: dropPart,
+              today: today,
+              lastSession: rows.last,
+              weightStep: _ex.weightStep);
       _fill(weight: d.weight, reps: d.reps, seconds: d.seconds,
           minutes: d.minutes, kcal: d.kcal);
-      _draftFor = nextSetNo;
+      final timed =
+          ref.read(timerProvider.notifier).exerciseTotal(_timerOwner);
+      if (timed != null) _fillElapsed(timed);
+      _draftFor = target;
     }
 
     final bySet = <int, List<JournalRow>>{};
@@ -299,6 +467,9 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         .watch(_planProvider((workout: _ex.workout, date: dateOnly(widget.date))))
         .value;
     final following = plan == null ? <ProgramExercise>[] : _following(plan);
+    final mine = plan
+        ?.where((s) => exerciseKey(s.exercise.name) == exerciseKey(_ex.name))
+        .firstOrNull;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
@@ -308,18 +479,35 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         Text(
             single
                 ? targetText(_ex)
-                : '${targetText(_ex)} · подход $nextSetNo из ${_ex.sets}',
+                : dropPart == null
+                    ? '${targetText(_ex)} · подход $nextSetNo из ${_ex.sets}'
+                    : '${targetText(_ex)} · подход $lastSetNo из ${_ex.sets} · дроп-часть $dropPart',
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        if (rows.last.isNotEmpty)
-          Card(
-            margin: const EdgeInsets.only(top: 8),
-            color: theme.colorScheme.surfaceContainerHigh,
+        Card(
+          key: const Key('last-time'),
+          margin: const EdgeInsets.only(top: 8),
+          color: theme.colorScheme.surfaceContainerHigh,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => ProgressScreen(exerciseName: _ex.name))),
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: Text('Прошлый раз: ${formatSets(rows.last)}'),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(rows.last.isEmpty
+                        ? 'График прогресса'
+                        : 'Прошлый раз: ${formatSets(rows.last)}'),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(Icons.show_chart, color: theme.colorScheme.primary),
+                ],
+              ),
             ),
           ),
+        ),
         const SizedBox(height: 4),
         for (final setNo in bySet.keys.toList()..sort())
           Padding(
@@ -358,6 +546,20 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
           ),
         const SizedBox(height: 4),
         ..._fields(),
+        if (editing == null &&
+            _ex.type != ExerciseType.strength &&
+            !_isMine(ref.watch(timerProvider)))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: OutlinedButton.icon(
+              key: const Key('timer-start'),
+              onPressed: _fieldDuration > Duration.zero
+                  ? _startExerciseTimer
+                  : null,
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Старт'),
+            ),
+          ),
         TextField(
           key: const Key('note'),
           controller: _note,
@@ -378,11 +580,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => setState(() {
-                    _editing = null;
-                    _draftFor = null;
-                    _note.clear();
-                  }),
+                  onPressed: _resetForm,
                   child: const Text('Отмена'),
                 ),
               ),
@@ -397,6 +595,22 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               ),
             ],
           ),
+        ] else if (dropPart != null) ...[
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+            onPressed: _saveDropPart,
+            child: Text('Готово — дроп-часть $dropPart'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            // Отказ от части, открытой вручную, — не конец подхода: отдых,
+            // если он уже идёт, не перезапускается.
+            onPressed:
+                planned == null ? _resetForm : () => _skipDrop(lastSetNo),
+            child: Text(lastSetNo >= _ex.sets
+                ? 'Без дроп-части'
+                : 'К подходу $nextSetNo'),
+          ),
         ] else ...[
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
@@ -406,7 +620,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
           if (_ex.dropSet && lastSetNo > 0) ...[
             const SizedBox(height: 8),
             OutlinedButton(
-              onPressed: _saveDropPart,
+              onPressed: () => setState(() => _manualDrop = true),
               child: const Text('+ часть дроп-сета'),
             ),
           ],
@@ -414,15 +628,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         if (editing == null && plan != null) ...[
           const SizedBox(height: 8),
           if (following.isNotEmpty)
-            FilledButton.tonalIcon(
-              key: const Key('next-exercise'),
-              style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52)),
-              onPressed: () => _openExercise(following.first),
-              icon: const Icon(Icons.skip_next),
-              label: Text('Следующее: ${following.first.name}',
-                  overflow: TextOverflow.ellipsis),
-            )
+            _upNext(theme, following, plan)
           else
             FilledButton.tonalIcon(
               key: const Key('finish-workout'),
@@ -432,15 +638,19 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               icon: const Icon(Icons.flag),
               label: const Text('Завершить тренировку'),
             ),
-          if (following.isNotEmpty) _upNext(theme, following, plan),
         ],
         const SizedBox(height: 8),
-        TextButton.icon(
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => ProgressScreen(exerciseName: _ex.name))),
-          icon: const Icon(Icons.show_chart),
-          label: const Text('График прогресса'),
-        ),
+        if (editing == null &&
+            mine != null &&
+            (mine.closed || mine.setsDone < _ex.sets))
+          TextButton(
+            key: const Key('finish-exercise'),
+            style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.onSurfaceVariant),
+            onPressed: () => _setClosed(!mine.closed),
+            child: Text(
+                mine.closed ? 'Вернуть в работу' : 'Закончить упражнение'),
+          ),
       ],
     );
   }
