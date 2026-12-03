@@ -71,20 +71,6 @@ final restStoreProvider = Provider<RestStore>((ref) =>
     ref.watch(syncServiceProvider)?.rest ??
     RestStore(ref.watch(metaStoreProvider)));
 
-final restEntriesProvider = StreamProvider<Map<String, RestEntry>>((ref) {
-  final store = ref.watch(restStoreProvider);
-  return Stream.multi((controller) {
-    Future<void> emit() async {
-      final entries = await store.entries();
-      if (!controller.isClosed) controller.add(entries);
-    }
-
-    final sub = store.changes.listen((_) => emit());
-    controller.onCancel = sub.cancel;
-    emit();
-  });
-});
-
 /// Растёт при изменении отметок «закончено»: у MetaStore нет своих событий.
 class Marks extends Notifier<int> {
   @override

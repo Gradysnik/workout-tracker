@@ -7,36 +7,30 @@ import 'models.dart';
 
 /// Отдых после подхода одного упражнения.
 class RestSettings {
-  const RestSettings({this.enabled = true, this.seconds = 180, this.auto = false});
+  const RestSettings({this.enabled = false, this.seconds = 180});
 
   static const step = 5, minSeconds = 5, maxSeconds = 3600;
 
-  /// Без отдыха нет ни строки на экране, ни запуска.
+  /// Запускать отдых после «Готово» и после досчитанного отсчёта.
   final bool enabled;
   final int seconds;
 
-  /// Запускать после «Готово».
-  final bool auto;
-
-  RestSettings copyWith({bool? enabled, int? seconds, bool? auto}) =>
-      RestSettings(
+  RestSettings copyWith({bool? enabled, int? seconds}) => RestSettings(
         enabled: enabled ?? this.enabled,
         seconds: seconds ?? this.seconds,
-        auto: auto ?? this.auto,
       );
 
   @override
   bool operator ==(Object other) =>
       other is RestSettings &&
       other.enabled == enabled &&
-      other.seconds == seconds &&
-      other.auto == auto;
+      other.seconds == seconds;
 
   @override
-  int get hashCode => Object.hash(enabled, seconds, auto);
+  int get hashCode => Object.hash(enabled, seconds);
 
   @override
-  String toString() => 'RestSettings($enabled, $seconds, $auto)';
+  String toString() => 'RestSettings($enabled, $seconds)';
 }
 
 /// Значения, пока пользователь ничего не менял; null — отдыха не бывает.
@@ -71,10 +65,7 @@ class RestStore {
   static const metaKey = 'timer.rest';
 
   final MetaStore _meta;
-  final _changes = StreamController<void>.broadcast();
   Future<void> _queue = Future.value();
-
-  Stream<void> get changes => _changes.stream;
 
   /// Записанное по ключам упражнений; испорченное пропускается.
   Future<Map<String, RestEntry>> entries() async {
@@ -92,12 +83,14 @@ class RestStore {
             'name': final String name,
             'enabled': final bool enabled,
             'seconds': final int seconds,
-            'auto': final bool auto,
           }
           when seconds >= RestSettings.minSeconds &&
               seconds <= RestSettings.maxSeconds) {
-        result['$key'] = RestEntry(name,
-            RestSettings(enabled: enabled, seconds: seconds, auto: auto),
+        result['$key'] = RestEntry(
+            name,
+            // Раньше переключателей было два: без «авто» отдых сам не стартовал.
+            RestSettings(
+                enabled: enabled && value['auto'] != false, seconds: seconds),
             dirty: value['dirty'] == true);
       }
     }
@@ -141,11 +134,9 @@ class RestStore {
                 'name': value.name,
                 'enabled': value.settings.enabled,
                 'seconds': value.settings.seconds,
-                'auto': value.settings.auto,
                 'dirty': value.dirty,
               }
           }));
-      _changes.add(null);
     });
     _queue = result.then<void>((_) {}, onError: (Object _) {});
     return result;

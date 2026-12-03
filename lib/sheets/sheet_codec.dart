@@ -111,6 +111,17 @@ double? _numberIn(List<Object?> row, int i, String column) {
   }
 }
 
+/// Номер строки листа «Программа» с упражнением [e]; null — такой нет.
+int? programRowNumber(List<List<Object?>> rows, ProgramExercise e) {
+  for (var i = 1; i < rows.length; i++) {
+    if (exerciseKey(_text(rows[i], 0)) == exerciseKey(e.workout) &&
+        exerciseKey(_text(rows[i], 2)) == exerciseKey(e.name)) {
+      return i + 1;
+    }
+  }
+  return null;
+}
+
 ParseResult<ProgramExercise> parseProgram(List<List<Object?>> rows) =>
     _parse(programSheet, rows, (row) {
       final workout = _text(row, 0);
@@ -174,14 +185,13 @@ ParseResult<JournalRow> parseJournal(List<List<Object?>> rows) =>
 
 /// Строка листа «Отдых»; null в поле — ячейка пустая.
 class RestRow {
-  const RestRow(this.number, this.name, {this.enabled, this.seconds, this.auto});
+  const RestRow(this.number, this.name, {this.enabled, this.seconds});
 
   /// Номер строки в листе, с 1.
   final int number;
   final String name;
   final bool? enabled;
   final int? seconds;
-  final bool? auto;
 }
 
 /// Названия всех непустых строк и разобранные из них; у неразобранных — ошибка.
@@ -205,10 +215,11 @@ class RestRow {
         throw FormatException('в колонке «Секунды» должно быть от '
             '${RestSettings.minSeconds} до ${RestSettings.maxSeconds}');
       }
+      final rest = _flag(cells, 1, 'Отдых'), auto = _flag(cells, 3, 'Авто');
       rows.add(RestRow(i + 1, name,
-          enabled: _flag(cells, 1, 'Отдых'),
-          seconds: seconds,
-          auto: _flag(cells, 3, 'Авто')));
+          // Переключатель в приложении один: «нет» в любой колонке выключает.
+          enabled: rest == false || auto == false ? false : rest ?? auto,
+          seconds: seconds));
     } on FormatException catch (e) {
       errors.add('$restSheet, строка ${i + 1}: ${e.message}');
     }
@@ -230,8 +241,10 @@ bool? _flag(List<Object?> row, int i, String column) {
   }
 }
 
-List<Object?> restToCells(String name, RestSettings s) =>
-    [name, s.enabled ? 'да' : 'нет', s.seconds, s.auto ? 'да' : 'нет'];
+List<Object?> restToCells(String name, RestSettings s) {
+  final on = s.enabled ? 'да' : 'нет';
+  return [name, on, s.seconds, on];
+}
 
 Object _numCell(num? v) {
   if (v == null) return '';

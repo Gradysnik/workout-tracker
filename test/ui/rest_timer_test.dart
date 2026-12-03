@@ -2,8 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workout_tracker/domain/models.dart';
 import 'package:workout_tracker/domain/rest.dart';
+import 'package:workout_tracker/sheets/sheet_codec.dart';
+import 'package:workout_tracker/sheets/sync_service.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
 
+import '../sheets/fake_gateway.dart';
 import 'harness.dart';
 
 const single = ProgramExercise(
@@ -19,7 +22,7 @@ void main() {
   Future<void> enable() async {
     final rest = RestStore(h.meta);
     for (final e in [pulldown, seatedRow, single]) {
-      await rest.set(e, const RestSettings(auto: true));
+      await rest.set(e, const RestSettings(enabled: true));
     }
   }
   Future<void> open(WidgetTester t, ProgramExercise e) =>
@@ -32,7 +35,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 600));
   }
 
-  testWidgets('по умолчанию «авто» выключено', (t) async {
+  testWidgets('по умолчанию отдых выключен', (t) async {
     await open(t, pulldown);
     await tapText(t, 'Готово — подход 1');
     expect(panel, findsNothing);
@@ -111,79 +114,150 @@ void main() {
     expect(find.descendant(of: panel, matching: find.text('3:00')), findsNothing);
   });
 
-  testWidgets('на экране упражнения отдых запускается вручную', (t) async {
+  Future<void> openForm(WidgetTester t) async {
+    await t.tap(find.byKey(const Key('edit-exercise')));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> tapInForm(WidgetTester t, Finder f) async {
+    await t.ensureVisible(f);
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> tapOn(WidgetTester t, Finder f) async {
+    await t.ensureVisible(f);
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  Future<ProgramExercise> inProgram(String name) async =>
+      (await h.program.program()).singleWhere((e) => e.name == name);
+
+  testWidgets('на экране упражнения нет строки отдыха и ручного запуска', (t) async {
+    await enable();
     await open(t, pulldown);
-    expect(find.text('Отдых 3:00'), findsOneWidget);
-    await t.ensureVisible(find.byKey(const Key('rest-start')));
-    await t.tap(find.byKey(const Key('rest-start')));
-    await t.pumpAndSettle();
-    expect(panel, findsOneWidget);
-    expect(await h.journal.rowsOn(nov(17)), isEmpty);
-    await t.pump(const Duration(minutes: 4));
-    await t.pumpAndSettle();
-    expect(h.signal.plays, ['play beep vib']);
+    expect(find.textContaining('Отдых'), findsNothing);
+    expect(find.byKey(const Key('rest-start')), findsNothing);
+    expect(find.byKey(const Key('rest-auto')), findsNothing);
   });
 
-  testWidgets('переключатель на экране упражнения включает автозапуск только ему', (t) async {
+  testWidgets('отдых включается в «Изменить» и стартует после «Готово»', (t) async {
     await open(t, pulldown);
-    await t.ensureVisible(find.byKey(const Key('rest-auto')));
-    await t.tap(find.byKey(const Key('rest-auto')));
+    await openForm(t);
+    expect(find.text('3:00'), findsOneWidget);
+    await tapInForm(t, find.byKey(const Key('rest-enabled')));
+    await tapInForm(t, find.byKey(const Key('rest-minus')));
+    await tapInForm(t, find.byKey(const Key('ex-ok')));
+    expect(await RestStore(h.meta).of(pulldown),
+        const RestSettings(enabled: true, seconds: 175));
+    expect((await RestStore(h.meta).of(seatedRow))!.enabled, isFalse);
+    expect(h.signal.calls, ['permission']);
+    await t.tap(find.text('Готово — подход 1'));
     await t.pumpAndSettle();
-    expect((await RestStore(h.meta).of(pulldown))!.auto, isTrue);
-    expect((await RestStore(h.meta).of(seatedRow))!.auto, isFalse);
-    await tapText(t, 'Готово — подход 1');
-    expect(panel, findsOneWidget);
+    expect(find.descendant(of: panel, matching: find.text('2:55')), findsOneWidget);
+  });
+
+  testWidgets('«Отмена» в форме ничего не меняет', (t) async {
+    await open(t, pulldown);
+    await openForm(t);
+    await tapInForm(t, find.byKey(const Key('rest-enabled')));
+    await tapInForm(t, find.text('Отмена'));
+    expect(await RestStore(h.meta).entries(), isEmpty);
+  });
+
+  testWidgets('«Изменить» меняет упражнение в программе и на экране', (t) async {
+    await open(t, pulldown);
+    await openForm(t);
+    expect(find.byKey(const Key('ex-delete')), findsNothing);
+    await tapInForm(
+        t,
+        find.descendant(
+            of: find.byKey(const Key('stepper-sets')),
+            matching: find.byIcon(Icons.add)));
+    await tapInForm(t, find.byKey(const Key('ex-ok')));
+    expect((await inProgram(pulldown.name)).sets, 5);
+    expect(find.textContaining('подход 1 из 5'), findsOneWidget);
+    expect(await RestStore(h.meta).entries(), isEmpty);
+    expect(await h.program.schedule(), hasLength(3));
+    expect(await h.program.program(), hasLength(6));
+  });
+
+  testWidgets('переименование переносит настройку отдыха', (t) async {
+    await enable();
+    await open(t, pulldown);
+    await openForm(t);
+    await t.enterText(find.byKey(const Key('ex-name')), 'Тяга сверху');
+    await tapInForm(t, find.byKey(const Key('ex-ok')));
+    expect(find.text('Тяга сверху'), findsOneWidget);
+    final renamed = await inProgram('Тяга сверху');
+    expect(renamed.order, pulldown.order);
+    expect((await RestStore(h.meta).of(renamed))!.enabled, isTrue);
+  });
+
+  testWidgets('занятое название не сохраняется', (t) async {
+    await open(t, pulldown);
+    await openForm(t);
+    await t.enterText(find.byKey(const Key('ex-name')), seatedRow.name);
+    await tapInForm(t, find.byKey(const Key('ex-ok')));
+    expect(find.textContaining('уже есть'), findsOneWidget);
+    expect((await inProgram(pulldown.name)).sets, 4);
+  });
+
+  testWidgets('упражнение, которого нет в программе, изменить нельзя', (t) async {
+    await h.program.replace(const [seatedRow], const []);
+    await open(t, pulldown);
+    await openForm(t);
+    expect(find.textContaining('нет в программе'), findsOneWidget);
+    expect(find.byKey(const Key('ex-name')), findsNothing);
   });
 
   testWidgets('у планки по умолчанию отдых 0:20', (t) async {
     await open(t, plank);
-    expect(find.text('Отдых 0:20'), findsOneWidget);
+    await openForm(t);
+    expect(find.text('0:20'), findsOneWidget);
   });
 
-  testWidgets('значок вверху: выключенный отдых убирает строку, длительность меняется', (t) async {
-    await open(t, pulldown);
-    await t.tap(find.byKey(const Key('rest-settings')));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('rest-minus')));
-    await t.pumpAndSettle();
-    expect(find.text('2:55'), findsOneWidget);
-    await t.tap(find.byKey(const Key('rest-enabled')));
-    await t.pumpAndSettle();
-    await t.tapAt(const Offset(10, 10));
-    await t.pumpAndSettle();
-    expect(find.byKey(const Key('rest-start')), findsNothing);
-    expect(find.textContaining('Отдых'), findsNothing);
-    expect(await RestStore(h.meta).of(pulldown),
-        const RestSettings(enabled: false, seconds: 175));
-    await t.tap(find.byKey(const Key('rest-settings')));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('rest-enabled')));
-    await t.pumpAndSettle();
-    await t.tapAt(const Offset(10, 10));
-    await t.pumpAndSettle();
-    expect(find.text('Отдых 2:55'), findsOneWidget);
-  });
-
-  testWidgets('выключенный отдых не запускается, даже с «авто»', (t) async {
-    await RestStore(h.meta)
-        .set(pulldown, const RestSettings(enabled: false, auto: true));
-    await open(t, pulldown);
-    await tapText(t, 'Готово — подход 1');
-    expect(panel, findsNothing);
-  });
-
-  testWidgets('у кардио нет ни строки отдыха, ни значка', (t) async {
+  testWidgets('у кардио настроек отдыха нет', (t) async {
     await open(t, rowing);
-    expect(find.byKey(const Key('rest-start')), findsNothing);
-    expect(find.byKey(const Key('rest-settings')), findsNothing);
+    await openForm(t);
+    expect(find.byKey(const Key('rest-enabled')), findsNothing);
+    await tapInForm(t, find.byKey(const Key('ex-ok')));
     await tapText(t, 'Готово');
     expect(panel, findsNothing);
   });
 
-  testWidgets('таймер отдыха стоит над «Готово», заметка — в самом низу', (t) async {
+  testWidgets('со входом в Google правка уходит в таблицу, при сбое ничего не меняется', (t) async {
+    final gw = FakeSheetsGateway();
+    h.sync = SyncService(gw, h.journal, h.program, h.meta);
+    await h.sync!.savePlan(await h.program.program(), await h.program.schedule());
+    await open(t, plank);
+    await tapOn(t, find.byKey(const Key('timer-start')));
+    await minimizeTimer(t);
+    Future<void> rename() async {
+      await openForm(t);
+      await t.enterText(find.byKey(const Key('ex-name')), 'Боковая планка');
+      await tapInForm(t, find.byKey(const Key('ex-ok')));
+    }
+
+    gw.offline = true;
+    await rename();
+    expect(find.textContaining('Не удалось сохранить'), findsOneWidget);
+    expect(await inProgram(plank.name), isNotNull);
+    expect(panel, findsOneWidget);
+    gw.offline = false;
+    await rename();
+    expect(gw.only[programSheet]!.map((r) => r.length > 2 ? r[2] : null),
+        contains('Боковая планка'));
+    expect(await inProgram('Боковая планка'), isNotNull);
+    // Отсчёт под старым названием остановлен.
+    expect(panel, findsNothing);
+    await t.pump(const Duration(seconds: 6));
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('заметка — в самом низу', (t) async {
     await open(t, pulldown);
-    final restY = t.getCenter(find.byKey(const Key('rest-start'))).dy;
-    expect(restY, lessThan(t.getCenter(find.text('Готово — подход 1')).dy));
     await t.scrollUntilVisible(find.byKey(const Key('note')), 200,
         scrollable: find.byType(Scrollable).first);
     await t.pumpAndSettle();

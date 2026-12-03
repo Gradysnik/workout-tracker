@@ -39,8 +39,8 @@ void main() {
     await go();
     expect(sheet(), [
       restHeader,
-      ['Планка', 'да', 20, 'нет'],
-      ['Тяга', 'да', 180, 'нет'],
+      ['Планка', 'нет', 20, 'нет'],
+      ['Тяга', 'нет', 180, 'нет'],
     ]);
     await go();
     expect(sheet(), hasLength(3));
@@ -48,7 +48,7 @@ void main() {
 
   test('настроенное на телефоне уходит в таблицу', () async {
     await go();
-    await sync.rest.set(pull, const RestSettings(seconds: 90, auto: true));
+    await sync.rest.set(pull, const RestSettings(enabled: true, seconds: 90));
     await go();
     expect(sheet()[2], ['Тяга', 'да', 90, 'да']);
     expect((await sync.rest.entries()).values.every((e) => !e.dirty), isTrue);
@@ -56,10 +56,9 @@ void main() {
 
   test('правка в таблице приходит на телефон', () async {
     await go();
-    sheet()[1] = ['планка', 'Нет', '45', 'ДА'];
+    sheet()[1] = ['планка', 'Да', '45', 'ДА'];
     await go();
-    expect(await of(plank),
-        const RestSettings(enabled: false, seconds: 45, auto: true));
+    expect(await of(plank), const RestSettings(enabled: true, seconds: 45));
   });
 
   test('изменённое на телефоне побеждает таблицу', () async {
@@ -67,7 +66,7 @@ void main() {
     sheet()[1] = ['Планка', 'да', 45, 'нет'];
     await sync.rest.set(plank, const RestSettings(seconds: 25));
     await go();
-    expect(sheet()[1], ['Планка', 'да', 25, 'нет']);
+    expect(sheet()[1], ['Планка', 'нет', 25, 'нет']);
     expect((await of(plank))!.seconds, 25);
   });
 
@@ -133,7 +132,7 @@ void main() {
     await go();
     expect((await of(plank))!.seconds, 35);
     await go();
-    expect(sheet()[1], ['Планка', 'да', 35, 'нет']);
+    expect(sheet()[1], ['Планка', 'нет', 35, 'нет']);
   });
 
   test('сбой листа «Отдых» не мешает программе и журналу', () async {
@@ -143,5 +142,21 @@ void main() {
     expect(report.failure, isNotNull);
     expect(report.programErrors, isEmpty);
     expect(gw.calls, contains('read $programSheet'));
+  });
+
+  test('отдых включён, когда ни в «Отдых», ни в «Авто» нет «нет»', () async {
+    await go();
+    for (final (cells, on) in [
+      (['Планка', 'да', 20, 'нет'], false),
+      (['Планка', 'нет', 20, 'да'], false),
+      (['Планка', 'да', 20, ''], true),
+      (['Планка', '', 20, 'да'], true),
+      (['Планка', '', 20, ''], false),
+    ]) {
+      sheet()[1] = cells;
+      await go();
+      expect((await of(plank))!.enabled, on, reason: '$cells');
+      expect(sheet()[1], cells);
+    }
   });
 }

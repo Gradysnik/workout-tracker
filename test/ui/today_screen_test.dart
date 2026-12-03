@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workout_tracker/domain/exercise_key.dart';
 import 'package:workout_tracker/domain/finished.dart';
+import 'package:workout_tracker/providers.dart';
 import 'package:workout_tracker/sheets/sync_service.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
 import 'package:workout_tracker/ui/today_screen.dart';
@@ -152,5 +153,24 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Заполните лист «Программа» в таблице'), findsOneWidget);
     expect(find.textContaining('Программа, строка 2: неизвестный тип «силовая»'), findsOneWidget);
+  });
+
+  testWidgets('«Изменить» открывает редактор с текущей тренировкой наверху', (t) async {
+    h.today = nov(19);
+    await h.pump(t, const Scaffold(body: TodayScreen()));
+    expect(title(t), wB);
+    await t.tap(find.byKey(const Key('edit-workout')));
+    await t.pumpAndSettle();
+    expect(find.text('Редактор программы'), findsOneWidget);
+    final first = t.getTopLeft(find.byKey(Key('ex-$wB-0'))).dy;
+    expect(first, lessThan(300));
+    // Порядок тренировок в программе от этого не меняется.
+    final before = [for (final e in await h.program.program()) e.name];
+    await t.tap(find.byKey(const Key('save-program')));
+    await t.pumpAndSettle();
+    final after = await h.program.program();
+    expect(workoutsOf(after), [wA, wB, wC]);
+    expect(after, hasLength(before.length));
+    expect(title(t), wB);
   });
 }

@@ -10,7 +10,9 @@ void main() {
   setUp(() async {
     h = Harness();
     await h.seed();
-    await RestStore(h.meta).set(pulldown, const RestSettings(auto: true));
+    for (final e in [pulldown, plank]) {
+      await RestStore(h.meta).set(e, const RestSettings(enabled: true));
+    }
   });
   final big = find.byKey(const Key('timer-big'));
   final panel = find.byKey(const Key('timer-panel'));
@@ -80,9 +82,9 @@ void main() {
 
   testWidgets('повторный запуск отдыха снова разворачивает таймер', (t) async {
     await h.pump(t, ExerciseScreen(exercise: pulldown, date: nov(17)));
-    await tapOn(t, find.byKey(const Key('rest-start')));
+    await tapOn(t, find.text('Готово — подход 1'));
     await tapOn(t, find.byKey(const Key('timer-minimize')));
-    await tapOn(t, find.byKey(const Key('rest-start')));
+    await tapOn(t, find.text('Готово — подход 2'));
     expect(big, findsOneWidget);
   });
 

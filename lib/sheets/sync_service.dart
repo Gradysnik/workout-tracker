@@ -88,6 +88,24 @@ class SyncService {
         await _program.replace(program, schedule);
       });
 
+  /// Переписывает в листе «Программа» только строку упражнения [old] и заново
+  /// читает программу. Остальные строки, в том числе непонятные, не трогаются.
+  Future<void> updateExercise(ProgramExercise old, ProgramExercise next) =>
+      _serial(() async {
+        final id = await ensureSpreadsheet();
+        final sheet = await _gateway.readSheet(id, programSheet);
+        final number = programRowNumber(sheet, old);
+        if (number == null) {
+          throw StateError('в таблице нет строки «${old.name}» в «${old.workout}»');
+        }
+        final cells = programToCells(next);
+        // Порядок в таблице ведёт пользователь.
+        final row = sheet[number - 1];
+        cells[1] = row.length > 1 ? row[1] : '';
+        await _gateway.updateRow(id, programSheet, number, cells);
+        await _pullProgram();
+      });
+
   /// Отправляет ожидающие строки журнала. Возвращает их количество.
   ///
   /// Строки находятся в листе по колонке ID, поэтому повтор после обрыва
@@ -173,8 +191,7 @@ class SyncService {
       if (fallback == null) continue;
       next[key] = RestEntry(
           row.name,
-          fallback.copyWith(
-              enabled: row.enabled, seconds: row.seconds, auto: row.auto));
+          fallback.copyWith(enabled: row.enabled, seconds: row.seconds));
     }
 
     final missing = <String, RestEntry>{

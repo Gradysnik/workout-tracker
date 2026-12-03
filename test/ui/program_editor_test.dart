@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workout_tracker/domain/rest.dart';
 import 'package:workout_tracker/ui/program_editor_screen.dart';
 
 import 'harness.dart';
@@ -108,5 +109,28 @@ void main() {
     expect(find.textContaining('нет упражнений'), findsOneWidget);
     expect((await h.program.program()).where((e) => e.workout == 'Пустая'),
         isEmpty);
+  });
+
+  testWidgets('отдых из формы применяется вместе с «Сохранить»', (t) async {
+    await open(t);
+    Future<void> tapOn(Finder f) async {
+      await t.ensureVisible(f);
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await tapOn(find.byKey(Key('ex-$wA-1')));
+    await tapOn(find.byKey(const Key('rest-enabled')));
+    await tapOn(find.byKey(const Key('ex-ok')));
+    expect(await RestStore(h.meta).entries(), isEmpty);
+    // Повторное открытие показывает ещё не сохранённый выбор.
+    await tapOn(find.byKey(Key('ex-$wA-1')));
+    expect(
+        t.widget<SwitchListTile>(find.byKey(const Key('rest-enabled'))).value,
+        isTrue);
+    await tapOn(find.byKey(const Key('ex-ok')));
+    await tapOn(find.byKey(const Key('save-program')));
+    expect((await RestStore(h.meta).of(pulldown))!.enabled, isTrue);
+    expect((await RestStore(h.meta).entries()).keys, hasLength(1));
   });
 }

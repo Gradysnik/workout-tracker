@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -11,6 +12,7 @@ import '../domain/models.dart';
 import '../domain/prefill.dart';
 import '../domain/rest.dart';
 import '../providers.dart';
+import '../sheets/sheet_codec.dart' show programToCells;
 import '../timer/timed_set.dart';
 import '../timer/timer_controller.dart';
 import 'format.dart';
@@ -18,7 +20,7 @@ import 'progress_screen.dart';
 import 'summary_screen.dart';
 import 'today_screen.dart' show doneColor;
 import 'widgets/stepper_field.dart';
-import 'widgets/rest_settings_sheet.dart';
+import 'widgets/exercise_form.dart';
 import 'widgets/timer_panel.dart';
 
 typedef _Rows = ({List<JournalRow> today, List<JournalRow> last});
@@ -76,7 +78,10 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
 
   var _planExpanded = false;
 
-  ProgramExercise get _ex => widget.exercise;
+  /// Упражнение, изменённое прямо с этого экрана.
+  ProgramExercise? _changed;
+
+  ProgramExercise get _ex => _changed ?? widget.exercise;
 
   @override
   void initState() {
@@ -292,7 +297,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
 
   Future<void> _startRest() async {
     final rest = await ref.read(restStoreProvider).of(_ex);
-    if (!mounted || rest == null || !rest.enabled || !rest.auto) return;
+    if (!mounted || rest == null || !rest.enabled) return;
     _runRest(rest);
   }
 
@@ -334,41 +339,69 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         : '${_ex.name} · подход $next';
   }
 
-  void _openRestSettings() => showModalBottomSheet<void>(
-      context: context, builder: (_) => RestSettingsSheet(_ex));
+  void _snack(String text) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
 
-  /// Таймер отдыха прямо под кнопкой подхода: ручной запуск и автозапуск.
-  Widget _restControls(ThemeData theme) {
-    final settings = watchRest(ref, _ex);
-    if (settings == null || !settings.enabled) return const SizedBox.shrink();
-    return Row(
-      children: [
-        Expanded(
-          child: TextButton.icon(
-            style: TextButton.styleFrom(
-                alignment: Alignment.centerLeft,
-                foregroundColor: theme.colorScheme.onSurface),
-            onPressed: _openRestSettings,
-            icon: const Icon(Icons.timer_outlined),
-            label: Text(
-                'Отдых ${formatClock(Duration(seconds: settings.seconds))}'),
-          ),
-        ),
-        IconButton.filledTonal(
-          key: const Key('rest-start'),
-          tooltip: 'Запустить отдых',
-          onPressed: () => _runRest(settings),
-          icon: const Icon(Icons.play_arrow),
-        ),
-        const SizedBox(width: 12),
-        Text('авто', style: theme.textTheme.bodySmall),
-        Switch(
-          key: const Key('rest-auto'),
-          value: settings.auto,
-          onChanged: (v) => setRestAuto(context, ref, _ex, settings, v),
-        ),
-      ],
-    );
+  /// «Изменить»: форма упражнения из программы и сохранение изменений.
+  Future<void> _editExercise() async {
+    final program = await ref.read(programStoreProvider).program();
+    bool sameKey(String a, String b) => exerciseKey(a) == exerciseKey(b);
+    final old = program
+        .where((e) =>
+            sameKey(e.workout, _ex.workout) && sameKey(e.name, _ex.name))
+        .firstOrNull;
+    if (!mounted) return;
+    if (old == null) return _snack('Этого упражнения нет в программе');
+    final rest = await storedRest(ref, old.name);
+    if (!mounted) return;
+    final result = await showExerciseForm(context,
+        workout: old.workout, initial: old, rest: rest, canDelete: false);
+    final next = result?.exercise;
+    if (next == null || !mounted) return;
+    final renamed = !sameKey(old.name, next.name);
+    if (renamed &&
+        program.any((e) =>
+            sameKey(e.workout, old.workout) && sameKey(e.name, next.name))) {
+      return _snack('«${next.name}» уже есть в «${old.workout}»');
+    }
+    final changed = !listEquals(programToCells(old), programToCells(next));
+    if (changed) {
+      try {
+        await _saveExercise(program, old, next);
+      } catch (e) {
+        if (mounted) _snack('Не удалось сохранить в таблицу: $e');
+        return;
+      }
+      if (!mounted) return;
+      // Идущий отсчёт записал бы подход под старым названием или типом.
+      if ((renamed || old.type != next.type) &&
+          _isMine(ref.read(timerProvider))) {
+        ref.read(timerProvider.notifier).stop();
+      }
+      setState(() {
+        _changed = next;
+        _editing = null;
+        _draftFor = null;
+        _manualDrop = false;
+        _skippedDrop = null;
+      });
+    }
+    final chosen = result!.rest;
+    if (chosen != null) {
+      await applyRest(ref, ScaffoldMessenger.of(context), [(next, chosen)]);
+    }
+  }
+
+  Future<void> _saveExercise(List<ProgramExercise> program,
+      ProgramExercise old, ProgramExercise next) async {
+    final sync = ref.read(syncServiceProvider);
+    if (sync != null && ref.read(syncRunnerProvider).available) {
+      return sync.updateExercise(old, next);
+    }
+    final store = ref.read(programStoreProvider);
+    await store.replace([for (final e in program) e == old ? next : e],
+        await store.schedule());
   }
 
   Future<List<ExerciseStatus>> _freshPlan() async => loadExercises(
@@ -535,13 +568,12 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         appBar: big
             ? null
             : AppBar(title: Text(_ex.workout), actions: [
-        if (_ex.type != ExerciseType.cardio)
-          IconButton(
-            key: const Key('rest-settings'),
-            tooltip: 'Отдых',
-            onPressed: _openRestSettings,
-            icon: const Icon(Icons.timer_outlined),
-          ),
+        IconButton(
+          key: const Key('edit-exercise'),
+          tooltip: 'Изменить',
+          onPressed: _editExercise,
+          icon: const Icon(Icons.edit),
+        ),
       ]),
         bottomNavigationBar: big
             ? null
@@ -713,7 +745,6 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               label: const Text('Старт'),
             ),
           ),
-        if (editing == null) _restControls(theme),
         const SizedBox(height: 8),
         if (editing != null) ...[
           FilledButton(
