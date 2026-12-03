@@ -14,13 +14,14 @@ void main() {
     await h.seed();
     await RestStore(h.meta).set(plank, const RestSettings());
   });
-  final panel = find.byKey(const Key('timer-panel'));
+  final panel = timerView;
   final startButton = find.byKey(const Key('timer-start'));
   String value(WidgetTester t, String key) =>
       t.widget<Text>(find.byKey(Key('stepper-$key-value'))).data!;
   Future<void> open(WidgetTester t, ProgramExercise e) =>
       h.pump(t, ExerciseScreen(exercise: e, date: nov(17)));
   Future<void> tapOn(WidgetTester t, Finder f) async {
+    await minimizeTimer(t);
     await t.ensureVisible(f);
     await t.tap(f);
     await t.pumpAndSettle();
@@ -144,6 +145,7 @@ void main() {
       await tapOn(t, find.text('Планка'));
       await tapOn(t, find.byIcon(Icons.add).first);
       await tapOn(t, startButton);
+      await minimizeTimer(t);
       await t.pageBack();
       await t.pumpAndSettle();
       await expire(t, wait);
@@ -165,11 +167,13 @@ void main() {
     await t.pumpAndSettle();
     await tapOn(t, find.text('Планка'));
     await tapOn(t, startButton);
+    await minimizeTimer(t);
     await t.pageBack();
     await t.pumpAndSettle();
     await tapOn(t, find.text('Жим гантелей лёжа'));
     await t.pump(const Duration(seconds: 25));
     await tapOn(t, find.text('Стоп'));
+    await minimizeTimer(t);
     await t.pageBack();
     await t.pumpAndSettle();
     await tapOn(t, find.text('Планка'));
@@ -275,6 +279,7 @@ void main() {
     await tapOn(t, find.text('Планка'));
     await tapOn(t, startButton);
     await expire(t, const Duration(seconds: 41));
+    await minimizeTimer(t);
     await t.pageBack();
     await t.pumpAndSettle();
     await expire(t, const Duration(seconds: 200));

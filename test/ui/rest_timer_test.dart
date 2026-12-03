@@ -15,7 +15,7 @@ void main() {
     h = Harness();
     await h.seed();
   });
-  final panel = find.byKey(const Key('timer-panel'));
+  final panel = timerView;
   Future<void> enable() async {
     final rest = RestStore(h.meta);
     for (final e in [pulldown, seatedRow, single]) {
@@ -25,6 +25,7 @@ void main() {
   Future<void> open(WidgetTester t, ProgramExercise e) =>
       h.pump(t, ExerciseScreen(exercise: e, date: nov(17)));
   Future<void> tapText(WidgetTester t, String text) async {
+    await minimizeTimer(t);
     await t.ensureVisible(find.text(text));
     await t.tap(find.text(text));
     await t.pumpAndSettle();

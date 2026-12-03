@@ -305,6 +305,33 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   void _askPermission() => warnWithoutSignal(ScaffoldMessenger.of(context),
       ref.read(timerProvider.notifier).askPermission());
 
+  /// Большой таймер открыт. Идущий таймер, с которым пришли на экран, остаётся
+  /// полосой внизу; новый запуск разворачивает.
+  var _expanded = false;
+
+  void _onTimer(ActiveTimer? previous, ActiveTimer? next) {
+    if (next == null) {
+      if (_expanded) setState(() => _expanded = false);
+    } else if (previous?.kind != next.kind || previous?.owner != next.owner) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() => _expanded = true);
+    }
+  }
+
+  /// Подпись большого таймера: чей он и какой подход идёт или следующий.
+  String _timerSubtitle((TimerKind, String) timer, _Rows? rows) {
+    final (kind, owner) = timer;
+    if (owner != _timerOwner) {
+      return ref.read(timerProvider)?.job?.exercise.name ?? '';
+    }
+    if (rows == null) return _ex.name;
+    final next = _lastSetNo(rows.today) + 1;
+    if (next > _ex.sets) return _ex.name;
+    return kind == TimerKind.rest
+        ? '${_ex.name} · дальше подход $next'
+        : '${_ex.name} · подход $next';
+  }
+
   void _openRestSettings() => showModalBottomSheet<void>(
       context: context, builder: (_) => RestSettingsSheet(_ex));
 
@@ -491,11 +518,21 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   Widget build(BuildContext context) {
     ref.listen(autoRecordProvider, (_, record) => _onAutoRecord(record));
     ref.listen(restOverProvider, (_, event) => _onRestOver(event));
+    ref.listen<ActiveTimer?>(timerProvider, _onTimer);
     final rows = ref.watch(_rowsProvider(
         (key: exerciseKey(_ex.name), date: dateOnly(widget.date))));
-    return Scaffold(
-      // Название в теле экрана: длинные названия не помещаются в заголовок.
-      appBar: AppBar(title: Text(_ex.workout), actions: [
+    final running =
+        ref.watch(timerProvider.select((t) => t == null ? null : (t.kind, t.owner)));
+    final big = _expanded && running != null;
+    return PopScope(
+      canPop: !big,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _expanded = false);
+      },
+      child: Scaffold(
+        appBar: big
+            ? null
+            : AppBar(title: Text(_ex.workout), actions: [
         if (_ex.type != ExerciseType.cardio)
           IconButton(
             key: const Key('rest-settings'),
@@ -504,14 +541,30 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
             icon: const Icon(Icons.timer_outlined),
           ),
       ]),
-      bottomNavigationBar: TimerPanel(onStop: _stopTimer),
-      body: SafeArea(
+        bottomNavigationBar: big
+            ? null
+            : TimerPanel(
+                onStop: _stopTimer,
+                onExpand: () => setState(() => _expanded = true)),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            SafeArea(
         child: switch (rows) {
           AsyncValue(:final value?) => _body(context, value),
           AsyncValue(:final error?) =>
             Center(child: Text('Не удалось открыть данные: $error')),
           _ => const Center(child: CircularProgressIndicator()),
         },
+      ),
+            if (big)
+              BigTimer(
+                subtitle: _timerSubtitle(running, rows.value),
+                onStop: _stopTimer,
+                onMinimize: () => setState(() => _expanded = false),
+              ),
+          ],
+        ),
       ),
     );
   }
