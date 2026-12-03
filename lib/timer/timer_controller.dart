@@ -1,11 +1,20 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers.dart';
 import 'timed_set.dart';
 import 'timer_settings.dart';
 import 'timer_signal.dart';
+
+class _Lifecycle with WidgetsBindingObserver {
+  _Lifecycle(this.onChange);
+  final void Function(AppLifecycleState) onChange;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => onChange(state);
+}
 
 enum TimerKind { rest, exercise }
 
@@ -96,10 +105,92 @@ class TimerController extends Notifier<ActiveTimer?> {
     if (_finished?.owner == owner) _finished = null;
   }
 
+  /// Приложения нет на экране: погашен или открыто другое.
+  var _background = false;
+
+  /// Моменты, к которым запланированы уведомления: в них приложение молчит.
+  final _alerted = <DateTime>{};
+
+  /// Планирование и отмена идут строго по очереди, иначе быстрый возврат в
+  /// приложение оставил бы уведомление запланированным.
+  Future<void> _queue = Future.value();
+
   @override
   ActiveTimer? build() {
-    ref.onDispose(() => _expiry?.cancel());
+    final lifecycle = _Lifecycle(_onLifecycle);
+    WidgetsBinding.instance.addObserver(lifecycle);
+    ref.onDispose(() {
+      WidgetsBinding.instance.removeObserver(lifecycle);
+      _expiry?.cancel();
+    });
     return null;
+  }
+
+  /// `inactive` не считается: это шторка уведомлений или запрос разрешения.
+  void _onLifecycle(AppLifecycleState s) {
+    if (s == AppLifecycleState.hidden || s == AppLifecycleState.paused) {
+      if (_background) return;
+      _background = true;
+      _scheduleAlerts();
+    } else if (s == AppLifecycleState.resumed && _background) {
+      _background = false;
+      _cancelAlerts();
+    }
+  }
+
+  void _enqueue(Future<void> Function() action) {
+    _queue = _queue.then((_) async {
+      if (!ref.mounted) return;
+      try {
+        await action();
+      } catch (_) {
+        // Без уведомления остаётся звук приложения.
+      }
+    });
+  }
+
+  void _scheduleAlerts() {
+    final timer = state;
+    if (timer == null || timer.paused != null) return;
+    final signal = ref.read(timerSignalProvider);
+    _enqueue(() async {
+      final settings = await TimerSettings.load(ref.read(metaStoreProvider));
+      final job = timer.job;
+      final alerts = [
+        TimerAlert(timer.endsAt,
+            job == null ? 'Отдых окончен' : 'Время вышло: ${job.exercise.name}'),
+        // Подход запишется только после возвращения, поэтому конец отдыха
+        // за ним планируется сразу.
+        if (job != null && !await wouldFinishWorkout(ref, job))
+          TimerAlert(
+              timer.endsAt.add(Duration(seconds: settings.restSeconds)),
+              'Отдых окончен'),
+      ];
+      if (!_background) return;
+      if (await signal.schedule(alerts, settings)) {
+        _alerted.addAll(alerts.map((a) => a.at));
+      }
+    });
+  }
+
+  void _cancelAlerts() {
+    final signal = ref.read(timerSignalProvider);
+    final back = _now();
+    _enqueue(() async {
+      // Будущие уведомления отменяются; прозвучавшие остаются в памяти, чтобы
+      // приложение не повторило их сигнал.
+      _alerted.removeWhere((at) => at.isAfter(back));
+      await signal.cancelScheduled();
+    });
+  }
+
+  /// Спрашивает разрешение на уведомления; false — в фоне сигнала не будет.
+  Future<bool> askPermission() async {
+    try {
+      return await ref.read(timerSignalProvider).requestPermission();
+    } catch (_) {
+      return false;
+    }
   }
 
   DateTime _now() => ref.read(timerClockProvider)();
@@ -180,23 +271,28 @@ class TimerController extends Notifier<ActiveTimer?> {
     _screen(false);
     final overdue = _now().difference(timer.endsAt);
     // Если приложение проспало конец отсчёта, запоздалый сигнал только пугает.
-    if (overdue <= _staleAfter) _play();
-    if (timer.job != null) _complete(timer, overdue);
+    if (!_alerted.remove(timer.endsAt) && overdue <= _staleAfter) _play();
+    if (timer.job != null) _complete(timer);
   }
 
   /// Записывает отсчитанный подход и начинает отдых.
-  Future<void> _complete(ActiveTimer timer, Duration overdue) async {
+  Future<void> _complete(ActiveTimer timer) async {
     try {
       final result = await recordTimedSet(ref, timer.job!, timer.total);
       if (!ref.mounted) return;
       ref.read(autoRecordProvider.notifier).publish(AutoRecord(timer.owner,
           openSummary: result.workoutDone && result.completedExercise));
-      if (result.workoutDone || overdue > _staleAfter) return;
+      if (result.workoutDone) return;
       final settings = await TimerSettings.load(ref.read(metaStoreProvider));
-      final rest = Duration(seconds: settings.restSeconds) - overdue;
+      if (!ref.mounted) return;
+      // Отдых идёт с конца упражнения, даже если приложение это проспало.
+      final rest = Duration(seconds: settings.restSeconds);
+      final end = timer.endsAt.add(rest);
       // Пока записывали, пользователь мог запустить другой отсчёт.
-      if (!ref.mounted || state != null || rest <= Duration.zero) return;
-      start(TimerKind.rest, owner: timer.owner, total: rest);
+      if (state != null || !end.isAfter(_now())) return;
+      _arm(ActiveTimer(
+          kind: TimerKind.rest, owner: timer.owner, total: rest, endsAt: end));
+      _screen(true);
     } catch (_) {
       // Записать не вышло: время остаётся в поле, запишет сам пользователь.
       _finished = timer;

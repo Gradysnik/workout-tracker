@@ -5,6 +5,7 @@ import '../../timer/timer_controller.dart';
 import '../../timer/timer_settings.dart';
 import '../../timer/timer_signal.dart';
 import '../format.dart';
+import 'timer_panel.dart';
 
 /// Настройки таймера отдыха и сигнала.
 class TimerSettingsSection extends ConsumerWidget {
@@ -28,7 +29,13 @@ class TimerSettingsSection extends ConsumerWidget {
           title: const Text('Таймер отдыха'),
           subtitle: const Text('Запускается после каждого подхода'),
           value: s.restEnabled,
-          onChanged: (v) => set(s.copyWith(restEnabled: v)),
+          onChanged: (v) {
+            set(s.copyWith(restEnabled: v));
+            if (v) {
+              warnWithoutSignal(ScaffoldMessenger.of(context),
+                  ref.read(timerProvider.notifier).askPermission());
+            }
+          },
         ),
         ListTile(
           leading: const SizedBox(width: 24),
@@ -80,7 +87,7 @@ class TimerSettingsSection extends ConsumerWidget {
           leading: const Icon(Icons.notifications_active_outlined),
           title: const Text('Проверить сигнал'),
           subtitle: const Text(
-              'Сигнал звучит, пока приложение открыто; во время отсчёта экран не гаснет'),
+              'С погашенным экраном вместо этого придёт уведомление'),
           onTap: () async {
             try {
               await signal.play(s);

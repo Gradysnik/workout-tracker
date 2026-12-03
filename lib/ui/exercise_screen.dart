@@ -197,15 +197,17 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     if (mine && _editing == null) setState(() => _fillElapsed(elapsed));
   }
 
-  void _startExerciseTimer() => ref.read(timerProvider.notifier).start(
-      TimerKind.exercise,
-      owner: _timerOwner,
-      total: _fieldDuration,
-      job: TimedSet(
-          exercise: _ex,
-          date: widget.date,
-          kcal: _kcal.round(),
-          note: _note.text));
+  void _startExerciseTimer() {
+    ref.read(timerProvider.notifier).start(TimerKind.exercise,
+        owner: _timerOwner,
+        total: _fieldDuration,
+        job: TimedSet(
+            exercise: _ex,
+            date: widget.date,
+            kcal: _kcal.round(),
+            note: _note.text));
+    _askPermission();
+  }
 
   /// Отсчёт записал подход сам: форма переходит к следующему.
   void _onAutoRecord(AutoRecord? record) {
@@ -276,10 +278,14 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     _runRest(settings);
   }
 
-  void _runRest(TimerSettings settings) =>
-      ref.read(timerProvider.notifier).start(TimerKind.rest,
-          owner: _timerOwner,
-          total: Duration(seconds: settings.restSeconds));
+  void _runRest(TimerSettings settings) {
+    ref.read(timerProvider.notifier).start(TimerKind.rest,
+        owner: _timerOwner, total: Duration(seconds: settings.restSeconds));
+    _askPermission();
+  }
+
+  void _askPermission() => warnWithoutSignal(ScaffoldMessenger.of(context),
+      ref.read(timerProvider.notifier).askPermission());
 
   /// Таймер отдыха прямо под кнопкой подхода: ручной запуск и автозапуск.
   Widget _restControls(ThemeData theme) {
@@ -310,9 +316,12 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         Switch(
           key: const Key('rest-auto'),
           value: settings.restEnabled,
-          onChanged: (v) => ref
-              .read(timerSettingsProvider.notifier)
-              .set(settings.copyWith(restEnabled: v)),
+          onChanged: (v) {
+            ref
+                .read(timerSettingsProvider.notifier)
+                .set(settings.copyWith(restEnabled: v));
+            if (v) _askPermission();
+          },
         ),
       ],
     );

@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:workout_tracker/data/memory_stores.dart';
@@ -90,6 +91,84 @@ void main() {
     await t.pump(const Duration(seconds: 11));
     await t.pump();
     expect(c.read(timerProvider), isNull);
+    c.dispose();
+  });
+
+  Future<void> lifecycle(WidgetTester t, List<AppLifecycleState> states) async {
+    for (final s in states) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
+    await t.pump();
+  }
+
+  Future<void> hide(WidgetTester t) => lifecycle(t,
+      [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]);
+  Future<void> show(WidgetTester t) => lifecycle(t,
+      [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
+
+  testWidgets('на экране уведомлений нет, при погашенном — на момент окончания', (t) async {
+    setUpContainer(t);
+    final begin = t.binding.clock.now();
+    start(60);
+    await t.pump();
+    expect(signal.alerts, isEmpty);
+    await hide(t);
+    expect(signal.alerts.map((a) => (a.at, a.title)),
+        [(begin.add(const Duration(seconds: 60)), 'Отдых окончен')]);
+    await show(t);
+    expect(signal.alerts, isEmpty);
+    await t.pump(const Duration(seconds: 61));
+    await t.pump();
+    expect(signal.plays, hasLength(1));
+    c.dispose();
+  });
+
+  testWidgets('прозвучавшее уведомление не повторяется звуком в приложении', (t) async {
+    setUpContainer(t);
+    start(10);
+    await hide(t);
+    await t.pump(const Duration(seconds: 12));
+    await show(t);
+    expect(c.read(timerProvider), isNull);
+    expect(signal.plays, isEmpty);
+    c.dispose();
+  });
+
+  testWidgets('без разрешения в фоне остаётся звук приложения', (t) async {
+    setUpContainer(t);
+    signal.permission = false;
+    start(10);
+    await hide(t);
+    await t.pump(const Duration(seconds: 11));
+    await t.pump();
+    expect(signal.plays, hasLength(1));
+    await show(t);
+    c.dispose();
+  });
+
+  testWidgets('шторка уведомлений и пауза ничего не планируют', (t) async {
+    setUpContainer(t);
+    start(60);
+    await lifecycle(t, [AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    expect(signal.alerts, isEmpty);
+    timer().pause();
+    await hide(t);
+    expect(signal.alerts, isEmpty);
+    await show(t);
+    timer().stop();
+    c.dispose();
+  });
+
+  testWidgets('быстрый возврат не оставляет запланированного уведомления', (t) async {
+    setUpContainer(t);
+    start(60);
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden,
+        AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
+    await t.pump();
+    expect(signal.alerts, isEmpty);
+    timer().stop();
     c.dispose();
   });
 

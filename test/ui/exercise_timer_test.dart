@@ -187,4 +187,51 @@ void main() {
     await open(t, (await h.program.program()).single);
     expect(t.widget<ButtonStyleButton>(startButton).onPressed, isNull);
   });
+
+  Future<void> lifecycle(WidgetTester t, List<AppLifecycleState> states) async {
+    for (final s in states) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
+    await t.pump();
+  }
+
+  const hidden = [AppLifecycleState.inactive, AppLifecycleState.hidden];
+  const visible = [AppLifecycleState.inactive, AppLifecycleState.resumed];
+
+  testWidgets('планка с погашенным экраном: два уведомления и правильный остаток отдыха', (t) async {
+    await open(t, plank);
+    await tapOn(t, startButton);
+    await lifecycle(t, hidden);
+    expect(h.signal.alerts.map((a) => a.title), ['Время вышло: Планка', 'Отдых окончен']);
+    expect(h.signal.alerts[1].at.difference(h.signal.alerts[0].at),
+        const Duration(minutes: 3));
+    await t.pump(const Duration(seconds: 100));
+    await lifecycle(t, visible);
+    await t.pumpAndSettle();
+    expect((await logged()).single.seconds, 40);
+    expect(find.descendant(of: panel, matching: find.text('Отдых')), findsOneWidget);
+    // 40 с планки и 180 с отдыха, прошло чуть больше 100 с.
+    final left = find.descendant(of: panel, matching: find.textContaining(RegExp(r'^1:5|^2:0')));
+    expect(left, findsOneWidget);
+    expect(h.signal.plays, isEmpty);
+    await tapOn(t, find.text('Стоп'));
+  });
+
+  testWidgets('последний подход тренировки: второго уведомления нет', (t) async {
+    await h.program.replace(const [rowing], const []);
+    await open(t, rowing);
+    await tapOn(t, startButton);
+    await lifecycle(t, hidden);
+    expect(h.signal.alerts.map((a) => a.title), ['Время вышло: Гребной тренажёр']);
+    await lifecycle(t, visible);
+    await tapOn(t, find.text('Стоп'));
+  });
+
+  testWidgets('без разрешения — предупреждение при запуске', (t) async {
+    h.signal.permission = false;
+    await open(t, plank);
+    await tapOn(t, startButton);
+    expect(find.text('Сигнала в фоне не будет'), findsOneWidget);
+    await tapOn(t, find.text('Стоп'));
+  });
 }

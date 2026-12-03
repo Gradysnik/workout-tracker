@@ -26,7 +26,7 @@ Future<void> main() async {
 
   final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final TimerSignal signal =
-      android ? const AndroidTimerSignal() : const NoopTimerSignal();
+      android ? AndroidTimerSignal() : const NoopTimerSignal();
 
   if (demoMode) {
     final journal = MemoryJournalStore();

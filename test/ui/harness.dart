@@ -31,6 +31,10 @@ class FakeTimerSignal implements TimerSignal {
   final calls = <String>[];
   bool screenOn = false;
   bool broken = false;
+  bool permission = true;
+
+  /// Запланированные уведомления: что сейчас ждёт своего часа.
+  var alerts = <TimerAlert>[];
 
   void _call(String name) {
     calls.add(name);
@@ -42,6 +46,26 @@ class FakeTimerSignal implements TimerSignal {
   @override
   Future<void> play(TimerSettings s) async => _call(
       'play ${s.sound ? s.tone.name : 'silent'}${s.vibration ? ' vib' : ''}');
+
+  @override
+  Future<bool> requestPermission() async {
+    _call('permission');
+    return permission;
+  }
+
+  @override
+  Future<bool> schedule(List<TimerAlert> list, TimerSettings s) async {
+    _call('schedule');
+    if (!permission) return false;
+    alerts = list;
+    return true;
+  }
+
+  @override
+  Future<void> cancelScheduled() async {
+    _call('cancel');
+    alerts = [];
+  }
 
   @override
   Future<void> keepScreenOn(bool on) async {

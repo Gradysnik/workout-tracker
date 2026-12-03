@@ -6,6 +6,17 @@ import 'package:material_ui/material_ui.dart';
 import '../../timer/timer_controller.dart';
 import '../format.dart';
 
+const noSignalMessage = 'Сигнала в фоне не будет';
+
+/// Предупреждает, если уведомления в фоне не разрешены.
+Future<void> warnWithoutSignal(
+    ScaffoldMessengerState messenger, Future<bool> permitted) async {
+  if (await permitted || !messenger.mounted) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text(noSignalMessage)));
+}
+
 /// Идущий таймер: остаток, пауза, «+30 с» и «Стоп». Без таймера не занимает места.
 class TimerPanel extends ConsumerStatefulWidget {
   const TimerPanel({super.key, this.onStop});

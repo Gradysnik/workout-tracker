@@ -61,3 +61,19 @@ Future<({bool workoutDone, bool completedExercise})> recordTimedSet(
         (s) => exerciseKey(s.exercise.name) == key && s.setsDone == e.sets),
   );
 }
+
+/// Закончит ли тренировку подход, который сейчас отсчитывается: после него
+/// отдыха не будет.
+Future<bool> wouldFinishWorkout(Ref ref, TimedSet job) async {
+  final e = job.exercise;
+  final key = exerciseKey(e.name);
+  final plan = await loadExercises(
+      ref.read(journalStoreProvider),
+      ref.read(metaStoreProvider),
+      await ref.read(programStoreProvider).program(),
+      e.workout,
+      dateOnly(job.date));
+  return plan.every((s) => exerciseKey(s.exercise.name) == key
+      ? s.closed || s.setsDone + 1 >= s.exercise.sets
+      : s.done);
+}
