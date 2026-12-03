@@ -44,7 +44,7 @@ void main() {
     await t.tap(find.text('Стоп'));
     await t.pumpAndSettle();
     expect(panel, findsNothing);
-    expect(h.signal.scheduledAt, isNull);
+    expect(h.signal.plays, isEmpty);
   });
 
   testWidgets('панель переживает переход к другому упражнению и гаснет в конце', (t) async {
@@ -100,16 +100,28 @@ void main() {
     await tapText(t, 'К подходу 2');
     expect(find.text('Готово — подход 2'), findsOneWidget);
     expect(find.descendant(of: panel, matching: find.text('3:00')), findsNothing);
-    expect(h.signal.calls.where((c) => c == 'schedule'), hasLength(1));
   });
 
-  testWidgets('без разрешения подход сохраняется, отсчёт идёт, есть предупреждение', (t) async {
-    await enable();
-    h.signal.permission = false;
+  testWidgets('на экране упражнения отдых запускается вручную', (t) async {
     await open(t, pulldown);
+    expect(find.text('Отдых 3:00'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const Key('rest-start')));
+    await t.tap(find.byKey(const Key('rest-start')));
+    await t.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    expect(await h.journal.rowsOn(nov(17)), isEmpty);
+    await t.pump(const Duration(minutes: 4));
+    await t.pumpAndSettle();
+    expect(h.signal.plays, ['play beep vib']);
+  });
+
+  testWidgets('переключатель на экране упражнения включает автозапуск', (t) async {
+    await open(t, pulldown);
+    await t.ensureVisible(find.byKey(const Key('rest-auto')));
+    await t.tap(find.byKey(const Key('rest-auto')));
+    await t.pumpAndSettle();
+    expect((await TimerSettings.load(h.meta)).restEnabled, isTrue);
     await tapText(t, 'Готово — подход 1');
     expect(panel, findsOneWidget);
-    expect(find.text('Сигнала в фоне не будет'), findsOneWidget);
-    expect((await h.journal.rowsOn(nov(17))), hasLength(1));
   });
 }

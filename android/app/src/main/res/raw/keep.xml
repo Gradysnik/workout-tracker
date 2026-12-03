@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Мелодии и значок таймера выбираются по имени: сжатие ресурсов их не видит. -->
-<resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@raw/*,@drawable/ic_stat_timer" />

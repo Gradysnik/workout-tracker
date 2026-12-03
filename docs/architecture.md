@@ -40,7 +40,7 @@ UI ─► JournalStore / ProgramStore / MetaStore ◄─ SyncService ─► Shee
 | **timer** | |
 | `timer_controller.dart` | Единственный идущий таймер, настройки-провайдер |
 | `timer_settings.dart` | Настройки и мелодии (`AlertTone`) |
-| `timer_signal.dart`, `android_signal.dart` | Интерфейс сигнала / уведомление Android |
+| `timer_signal.dart`, `android_signal.dart` | Интерфейс сигнала / канал к `MainActivity.kt` (звук, вибрация, экран) |
 | **ui** | |
 | `today_screen.dart` | Список упражнений дня, плашка синхронизации |
 | `exercise_screen.dart` (≈700 строк, читай частями) | Ввод подходов, дроп-части, «Далее по плану», таймеры, закрытие упражнения |
@@ -75,6 +75,6 @@ UI ─► JournalStore / ProgramStore / MetaStore ◄─ SyncService ─► Shee
 | Задача | Файлы |
 |---|---|
 | Новое поле подхода | `models.dart`, оба хранилища, `database.dart` (миграция), `sheet_codec.dart`, `prefill.dart`, `exercise_screen.dart`, `format.dart` |
-| Новая настройка таймера | `timer_settings.dart`, `timer_settings_section.dart`; для сигнала — `channelIdFor` в `android_signal.dart` |
-| Новая мелодия | `tool/make_tones.py`, `AlertTone` |
+| Новая настройка таймера | `timer_settings.dart`, `timer_settings_section.dart`; для сигнала — `android_signal.dart` и `MainActivity.kt` |
+| Новая мелодия | `tool/make_tones.py`, `AlertTone`, `playTone` в `MainActivity.kt` |
 | Правило выбора тренировки | `today_selector.dart` и его тест |

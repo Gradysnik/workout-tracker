@@ -5,19 +5,10 @@ import '../../timer/timer_controller.dart';
 import '../../timer/timer_settings.dart';
 import '../../timer/timer_signal.dart';
 import '../format.dart';
-import 'timer_panel.dart';
 
 /// Настройки таймера отдыха и сигнала.
 class TimerSettingsSection extends ConsumerWidget {
   const TimerSettingsSection({super.key});
-
-  Future<bool> _permitted(TimerSignal signal) async {
-    try {
-      return await signal.requestPermission();
-    } catch (_) {
-      return false;
-    }
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -29,9 +20,6 @@ class TimerSettingsSection extends ConsumerWidget {
     void rest(int delta) => set(s.copyWith(
         restSeconds: (s.restSeconds + delta)
             .clamp(TimerSettings.minRest, TimerSettings.maxRest)));
-    Future<void> ask() =>
-        warnWithoutSignal(ScaffoldMessenger.of(context), _permitted(signal));
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -40,10 +28,7 @@ class TimerSettingsSection extends ConsumerWidget {
           title: const Text('Таймер отдыха'),
           subtitle: const Text('Запускается после каждого подхода'),
           value: s.restEnabled,
-          onChanged: (v) {
-            set(s.copyWith(restEnabled: v));
-            if (v) ask();
-          },
+          onChanged: (v) => set(s.copyWith(restEnabled: v)),
         ),
         ListTile(
           leading: const SizedBox(width: 24),
@@ -94,15 +79,15 @@ class TimerSettingsSection extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.notifications_active_outlined),
           title: const Text('Проверить сигнал'),
+          subtitle: const Text(
+              'Сигнал звучит, пока приложение открыто; во время отсчёта экран не гаснет'),
           onTap: () async {
-            final messenger = ScaffoldMessenger.of(context);
-            final allowed = _permitted(signal);
-            await warnWithoutSignal(messenger, allowed);
-            if (!await allowed) return;
             try {
-              await signal.preview(s);
+              await signal.play(s);
             } catch (_) {
-              await warnWithoutSignal(messenger, Future.value(false));
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  content: Text('Не удалось подать сигнал')));
             }
           },
         ),

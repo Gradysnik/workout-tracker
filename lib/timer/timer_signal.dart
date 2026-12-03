@@ -2,30 +2,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'timer_settings.dart';
 
-/// Сигнал об окончании таймера, который сработает и без открытого приложения.
+/// Сигнал внутри открытого приложения: звук, вибрация и негаснущий экран,
+/// чтобы отсчёт не проспал свой конец.
 abstract class TimerSignal {
-  /// false — сигнала в фоне не будет.
-  Future<bool> requestPermission();
-
-  /// Заменяет ранее запланированный сигнал.
-  Future<void> schedule(DateTime at, String title, TimerSettings s);
-  Future<void> cancel();
-
-  /// Подаёт сигнал сразу — для проверки в настройках.
-  Future<void> preview(TimerSettings s);
+  Future<void> play(TimerSettings s);
+  Future<void> keepScreenOn(bool on);
 }
 
-/// Платформы без фонового сигнала (веб-демо).
+/// Платформы без звука и вибрации (веб-демо).
 class NoopTimerSignal implements TimerSignal {
   const NoopTimerSignal();
   @override
-  Future<bool> requestPermission() async => false;
+  Future<void> play(TimerSettings s) async {}
   @override
-  Future<void> schedule(DateTime at, String title, TimerSettings s) async {}
-  @override
-  Future<void> cancel() async {}
-  @override
-  Future<void> preview(TimerSettings s) async {}
+  Future<void> keepScreenOn(bool on) async {}
 }
 
 final timerSignalProvider =

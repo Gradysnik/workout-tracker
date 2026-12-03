@@ -8,11 +8,12 @@ import 'timer_signal.dart';
 
 enum TimerKind { rest, exercise }
 
+const _staleAfter = Duration(minutes: 1);
+
 class ActiveTimer {
   const ActiveTimer({
     required this.kind,
     required this.owner,
-    required this.title,
     required this.total,
     required this.endsAt,
   });
@@ -21,8 +22,6 @@ class ActiveTimer {
   /// Кому принадлежит отсчёт: «дата|упражнение».
   final String owner;
 
-  /// Текст сигнала.
-  final String title;
   final Duration total;
   final DateTime endsAt;
 
@@ -55,10 +54,6 @@ class TimerController extends Notifier<ActiveTimer?> {
     if (_finished?.owner == owner) _finished = null;
   }
 
-  /// Обращения к сигналу идут строго по очереди, иначе «Стоп» во время запроса
-  /// разрешения оставил бы запланированный сигнал.
-  Future<void> _queue = Future.value();
-
   @override
   ActiveTimer? build() {
     ref.onDispose(() => _expiry?.cancel());
@@ -67,34 +62,23 @@ class TimerController extends Notifier<ActiveTimer?> {
 
   DateTime _now() => ref.read(timerClockProvider)();
 
-  /// Запускает отсчёт вместо прежнего. false — сигнала в фоне не будет.
-  Future<bool> start(TimerKind kind,
-      {required String owner,
-      required Duration total,
-      required String title}) {
-    if (state != null) _cancelSignal();
+  /// Запускает отсчёт вместо прежнего.
+  void start(TimerKind kind,
+      {required String owner, required Duration total}) {
     if (kind == TimerKind.exercise) _finished = null;
-    final timer = ActiveTimer(
-        kind: kind,
-        owner: owner,
-        title: title,
-        total: total,
-        endsAt: _now().add(total));
-    _arm(timer);
-    return _scheduleSignal(timer);
+    _arm(ActiveTimer(
+        kind: kind, owner: owner, total: total, endsAt: _now().add(total)));
+    _screen(true);
   }
 
-  Future<bool> extend(Duration by) {
+  void extend(Duration by) {
     final t = state;
-    if (t == null) return Future.value(true);
-    final timer = ActiveTimer(
+    if (t == null) return;
+    _arm(ActiveTimer(
         kind: t.kind,
         owner: t.owner,
-        title: t.title,
         total: t.total + by,
-        endsAt: t.endsAt.add(by));
-    _arm(timer);
-    return _scheduleSignal(timer);
+        endsAt: t.endsAt.add(by)));
   }
 
   /// Останавливает отсчёт и возвращает прошедшее время.
@@ -106,53 +90,41 @@ class TimerController extends Notifier<ActiveTimer?> {
     if (t.kind == TimerKind.exercise) {
       // «Стоп» могли нажать на экране другого упражнения.
       _finished = ActiveTimer(
-          kind: t.kind,
-          owner: t.owner,
-          title: t.title,
-          total: elapsed,
-          endsAt: _now());
+          kind: t.kind, owner: t.owner, total: elapsed, endsAt: _now());
     }
     state = null;
-    _cancelSignal();
+    _screen(false);
     return elapsed;
   }
 
   void _arm(ActiveTimer timer) {
     _expiry?.cancel();
     state = timer;
-    // Сигнал не отменяется: он и должен прозвучать в этот момент.
-    _expiry = Timer(timer.remaining(_now()), () {
-      if (timer.kind == TimerKind.exercise) _finished = timer;
-      state = null;
-    });
+    _expiry = Timer(timer.remaining(_now()), () => _expire(timer));
   }
 
-  Future<T> _enqueue<T>(Future<T> Function() action) {
-    final result = _queue.then((_) => action());
-    _queue = result.then((_) {}, onError: (_) {});
-    return result;
+  void _expire(ActiveTimer timer) {
+    if (timer.kind == TimerKind.exercise) _finished = timer;
+    state = null;
+    _screen(false);
+    // Если приложение проспало конец отсчёта, запоздалый сигнал только пугает.
+    if (_now().difference(timer.endsAt) <= _staleAfter) _play();
   }
 
-  void _cancelSignal() {
+  /// Сбой звука или экрана не должен мешать отсчёту.
+  Future<void> _screen(bool on) async {
     final signal = ref.read(timerSignalProvider);
-    _enqueue(() => signal.cancel()).ignore();
+    try {
+      await signal.keepScreenOn(on);
+    } catch (_) {}
   }
 
-  Future<bool> _scheduleSignal(ActiveTimer timer) {
+  Future<void> _play() async {
     final signal = ref.read(timerSignalProvider);
     final meta = ref.read(metaStoreProvider);
-    return _enqueue(() async {
-      try {
-        if (!await signal.requestPermission()) return false;
-        // Пока спрашивали разрешение, таймер могли остановить или заменить.
-        if (!ref.mounted || !identical(state, timer)) return true;
-        await signal.schedule(
-            timer.endsAt, timer.title, await TimerSettings.load(meta));
-        return true;
-      } catch (_) {
-        return false;
-      }
-    });
+    try {
+      await signal.play(await TimerSettings.load(meta));
+    } catch (_) {}
   }
 }
 

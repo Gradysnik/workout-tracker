@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import '../data/stores.dart';
 
-/// Встроенные мелодии сигнала; [file] — имя ресурса в android/res/raw.
+/// Встроенные мелодии сигнала; [file] — имя ресурса в android/res/raw
+/// (и ветка в MainActivity).
 enum AlertTone {
   beep('Сигнал', 'beep'),
   bell('Колокол', 'bell'),

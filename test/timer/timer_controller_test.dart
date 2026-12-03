@@ -22,60 +22,74 @@ void main() {
   }
 
   TimerController timer() => c.read(timerProvider.notifier);
-  Future<bool> start(int seconds) => timer().start(TimerKind.rest,
-      owner: 'x', total: Duration(seconds: seconds), title: 'Отдых окончен');
+  void start(int seconds) => timer()
+      .start(TimerKind.rest, owner: 'x', total: Duration(seconds: seconds));
+
+  testWidgets('по окончании — один сигнал, экран отпускается', (t) async {
+    setUpContainer(t);
+    start(10);
+    await t.pump();
+    expect(signal.screenOn, isTrue);
+    await t.pump(const Duration(seconds: 11));
+    await t.pump();
+    expect(c.read(timerProvider), isNull);
+    expect(signal.plays, ['play beep vib']);
+    expect(signal.screenOn, isFalse);
+    c.dispose();
+  });
 
   testWidgets('новый таймер заменяет прежний, +30 с переносит сигнал', (t) async {
     setUpContainer(t);
-    final begin = t.binding.clock.now();
-    expect(await start(60), isTrue);
-    expect(signal.scheduledAt, begin.add(const Duration(seconds: 60)));
-    await start(90);
-    expect(signal.calls.where((x) => x == 'cancel'), hasLength(1));
-    await timer().extend(const Duration(seconds: 30));
-    expect(signal.scheduledAt, begin.add(const Duration(seconds: 120)));
+    start(60);
+    start(90);
+    timer().extend(const Duration(seconds: 30));
     expect(c.read(timerProvider)!.total, const Duration(seconds: 120));
-    timer().stop();
+    await t.pump(const Duration(seconds: 119));
+    expect(signal.plays, isEmpty);
+    await t.pump(const Duration(seconds: 2));
+    await t.pump();
+    expect(signal.plays, hasLength(1));
     c.dispose();
   });
 
-  testWidgets('стоп возвращает прошедшее время и отменяет сигнал', (t) async {
+  testWidgets('стоп возвращает прошедшее время и не сигналит', (t) async {
     setUpContainer(t);
-    await start(60);
+    start(60);
     await t.pump(const Duration(seconds: 25));
     expect(timer().stop(), const Duration(seconds: 25));
-    await t.pump();
+    await t.pump(const Duration(minutes: 2));
     expect(c.read(timerProvider), isNull);
-    expect(signal.calls.last, 'cancel');
+    expect(signal.plays, isEmpty);
+    expect(signal.screenOn, isFalse);
     c.dispose();
   });
 
-  testWidgets('по окончании состояние пустеет, сигнал не отменяется', (t) async {
+  testWidgets('давно прошедший отсчёт после сна приложения не сигналит', (t) async {
     setUpContainer(t);
-    await start(10);
+    var late = Duration.zero;
+    final other = ProviderContainer(overrides: [
+      metaStoreProvider.overrideWithValue(MemoryMetaStore()),
+      timerSignalProvider.overrideWithValue(signal),
+      timerClockProvider.overrideWithValue(() => t.binding.clock.now().add(late)),
+    ]);
+    other.read(timerProvider.notifier)
+        .start(TimerKind.rest, owner: 'x', total: const Duration(seconds: 10));
+    late = const Duration(minutes: 5);
     await t.pump(const Duration(seconds: 11));
-    expect(c.read(timerProvider), isNull);
-    expect(signal.calls, isNot(contains('cancel')));
+    await t.pump();
+    expect(signal.plays, isEmpty);
+    other.dispose();
     c.dispose();
   });
 
   testWidgets('сломанный сигнал не мешает отсчёту', (t) async {
     setUpContainer(t);
     signal.broken = true;
-    expect(await start(10), isFalse);
+    start(10);
     expect(c.read(timerProvider), isNotNull);
-    timer().stop();
+    await t.pump(const Duration(seconds: 11));
     await t.pump();
-    c.dispose();
-  });
-
-  testWidgets('стоп во время запроса разрешения не оставляет сигнала', (t) async {
-    setUpContainer(t);
-    final pending = start(60);
-    timer().stop();
-    await pending;
-    await t.pump();
-    expect(signal.scheduledAt, isNull);
+    expect(c.read(timerProvider), isNull);
     c.dispose();
   });
 

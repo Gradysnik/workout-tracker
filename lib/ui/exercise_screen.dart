@@ -11,8 +11,10 @@ import '../domain/models.dart';
 import '../domain/prefill.dart';
 import '../providers.dart';
 import '../timer/timer_controller.dart';
+import '../timer/timer_settings.dart';
 import 'format.dart';
 import 'progress_screen.dart';
+import 'settings_screen.dart';
 import 'summary_screen.dart';
 import 'today_screen.dart' show doneColor;
 import 'widgets/stepper_field.dart';
@@ -186,12 +188,9 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     if (mine && _editing == null) setState(() => _fillElapsed(elapsed));
   }
 
-  Future<void> _startExerciseTimer() => warnWithoutSignal(
-      ScaffoldMessenger.of(context),
-      ref.read(timerProvider.notifier).start(TimerKind.exercise,
-          owner: _timerOwner,
-          total: _fieldDuration,
-          title: 'Время вышло: ${_ex.name}'));
+  void _startExerciseTimer() => ref
+      .read(timerProvider.notifier)
+      .start(TimerKind.exercise, owner: _timerOwner, total: _fieldDuration);
 
   Duration get _fieldDuration => Duration(
       seconds: _ex.type == ExerciseType.timed
@@ -250,12 +249,49 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   Future<void> _startRest() async {
     final settings = await ref.read(timerSettingsProvider.future);
     if (!mounted || !settings.restEnabled) return;
-    await warnWithoutSignal(
-        ScaffoldMessenger.of(context),
-        ref.read(timerProvider.notifier).start(TimerKind.rest,
-            owner: _timerOwner,
-            total: Duration(seconds: settings.restSeconds),
-            title: 'Отдых окончен'));
+    _runRest(settings);
+  }
+
+  void _runRest(TimerSettings settings) =>
+      ref.read(timerProvider.notifier).start(TimerKind.rest,
+          owner: _timerOwner,
+          total: Duration(seconds: settings.restSeconds));
+
+  /// Таймер отдыха прямо под кнопкой подхода: ручной запуск и автозапуск.
+  Widget _restControls(ThemeData theme) {
+    final settings = ref.watch(timerSettingsProvider).value;
+    if (settings == null) return const SizedBox.shrink();
+    return Row(
+      children: [
+        Expanded(
+          child: TextButton.icon(
+            style: TextButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                foregroundColor: theme.colorScheme.onSurface),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const SettingsScreen())),
+            icon: const Icon(Icons.timer_outlined),
+            label: Text(
+                'Отдых ${formatClock(Duration(seconds: settings.restSeconds))}'),
+          ),
+        ),
+        IconButton.filledTonal(
+          key: const Key('rest-start'),
+          tooltip: 'Запустить отдых',
+          onPressed: () => _runRest(settings),
+          icon: const Icon(Icons.play_arrow),
+        ),
+        const SizedBox(width: 12),
+        Text('авто', style: theme.textTheme.bodySmall),
+        Switch(
+          key: const Key('rest-auto'),
+          value: settings.restEnabled,
+          onChanged: (v) => ref
+              .read(timerSettingsProvider.notifier)
+              .set(settings.copyWith(restEnabled: v)),
+        ),
+      ],
+    );
   }
 
   Future<List<ExerciseStatus>> _freshPlan() async => loadExercises(
@@ -624,6 +660,10 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               child: const Text('+ часть дроп-сета'),
             ),
           ],
+        ],
+        if (editing == null) ...[
+          const SizedBox(height: 8),
+          _restControls(theme),
         ],
         if (editing == null && plan != null) ...[
           const SizedBox(height: 8),

@@ -26,38 +26,28 @@ JournalRow jr(int day, ProgramExercise e, int setNo,
     JournalRow(id: 't${_id++}', date: nov(day), workout: e.workout, exercise: e.name,
         setNo: setNo, partNo: part, weight: w, reps: r, seconds: s, minutes: m, kcal: k, note: note);
 
-/// Сигнал без плагина: записывает, о чём его просили.
+/// Сигнал без платформы: записывает, о чём его просили.
 class FakeTimerSignal implements TimerSignal {
   final calls = <String>[];
-  DateTime? scheduledAt;
-  bool permission = true;
+  bool screenOn = false;
   bool broken = false;
 
   void _call(String name) {
     calls.add(name);
-    if (broken) throw StateError('нет плагина');
+    if (broken) throw StateError('нет платформы');
   }
 
-  @override
-  Future<bool> requestPermission() async {
-    _call('permission');
-    return permission;
-  }
+  Iterable<String> get plays => calls.where((c) => c.startsWith('play'));
 
   @override
-  Future<void> schedule(DateTime at, String title, TimerSettings s) async {
-    _call('schedule');
-    scheduledAt = at;
-  }
+  Future<void> play(TimerSettings s) async => _call(
+      'play ${s.sound ? s.tone.name : 'silent'}${s.vibration ? ' vib' : ''}');
 
   @override
-  Future<void> cancel() async {
-    _call('cancel');
-    scheduledAt = null;
+  Future<void> keepScreenOn(bool on) async {
+    _call('screen $on');
+    screenOn = on;
   }
-
-  @override
-  Future<void> preview(TimerSettings s) async => _call('preview ${s.tone.name}');
 }
 
 class Harness {

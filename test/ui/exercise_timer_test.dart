@@ -34,7 +34,7 @@ void main() {
     await t.pumpAndSettle();
     expect(panel, findsNothing);
     expect(value(t, 'seconds'), '40');
-    expect(h.signal.calls, contains('schedule'));
+    expect(h.signal.plays, hasLength(1));
   });
 
   testWidgets('досрочный «Стоп» подставляет прошедшие секунды', (t) async {
