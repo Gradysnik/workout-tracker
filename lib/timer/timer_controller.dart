@@ -181,14 +181,18 @@ class TimerController extends Notifier<ActiveTimer?> {
     _enqueue(() async {
       final settings = await TimerSettings.load(ref.read(metaStoreProvider));
       final job = timer.job;
+      final rest =
+          job == null ? null : await ref.read(restStoreProvider).of(job.exercise);
       final alerts = [
         TimerAlert(timer.endsAt,
             job == null ? 'Отдых окончен' : 'Время вышло: ${job.exercise.name}'),
         // Подход запишется только после возвращения, поэтому конец отдыха
         // за ним планируется сразу.
-        if (job != null && !await wouldFinishWorkout(ref, job))
-          TimerAlert(
-              timer.endsAt.add(Duration(seconds: settings.restSeconds)),
+        if (job != null &&
+            rest != null &&
+            rest.enabled &&
+            !await wouldFinishWorkout(ref, job))
+          TimerAlert(timer.endsAt.add(Duration(seconds: rest.seconds)),
               'Отдых окончен'),
       ];
       if (!_background) return;
@@ -312,10 +316,10 @@ class TimerController extends Notifier<ActiveTimer?> {
       ref.read(autoRecordProvider.notifier).publish(AutoRecord(timer.owner,
           openSummary: result.workoutDone && result.completedExercise));
       if (result.workoutDone) return;
-      final settings = await TimerSettings.load(ref.read(metaStoreProvider));
-      if (!ref.mounted) return;
+      final own = await ref.read(restStoreProvider).of(timer.job!.exercise);
+      if (!ref.mounted || own == null || !own.enabled) return;
       // Отдых идёт с конца упражнения, даже если приложение это проспало.
-      final rest = Duration(seconds: settings.restSeconds);
+      final rest = Duration(seconds: own.seconds);
       final end = timer.endsAt.add(rest);
       // Пока записывали, пользователь мог запустить другой отсчёт.
       if (state != null || !end.isAfter(_now())) return;

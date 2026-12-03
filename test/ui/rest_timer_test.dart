@@ -1,10 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workout_tracker/domain/models.dart';
-import 'package:workout_tracker/timer/timer_settings.dart';
+import 'package:workout_tracker/domain/rest.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
 
 import 'harness.dart';
+
+const single = ProgramExercise(
+    workout: wA, order: 1, name: 'Жим', type: ExerciseType.strength, sets: 1);
 
 void main() {
   late Harness h;
@@ -12,18 +15,24 @@ void main() {
     h = Harness();
     await h.seed();
   });
-  final panel = find.byKey(const Key('timer-panel'));
-  Future<void> enable() => const TimerSettings(restEnabled: true).save(h.meta);
+  final panel = timerView;
+  Future<void> enable() async {
+    final rest = RestStore(h.meta);
+    for (final e in [pulldown, seatedRow, single]) {
+      await rest.set(e, const RestSettings(auto: true));
+    }
+  }
   Future<void> open(WidgetTester t, ProgramExercise e) =>
       h.pump(t, ExerciseScreen(exercise: e, date: nov(17)));
   Future<void> tapText(WidgetTester t, String text) async {
+    await minimizeTimer(t);
     await t.ensureVisible(find.text(text));
     await t.tap(find.text(text));
     await t.pumpAndSettle();
     await t.pump(const Duration(milliseconds: 600));
   }
 
-  testWidgets('по умолчанию выключен', (t) async {
+  testWidgets('по умолчанию «авто» выключено', (t) async {
     await open(t, pulldown);
     await tapText(t, 'Готово — подход 1');
     expect(panel, findsNothing);
@@ -70,9 +79,9 @@ void main() {
 
   testWidgets('не запускается, когда тренировка закончена', (t) async {
     await enable();
-    await h.program.replace(const [rowing], const []);
-    await open(t, rowing);
-    await tapText(t, 'Готово');
+    await h.program.replace(const [single], const []);
+    await open(t, single);
+    await tapText(t, 'Готово — подход 1');
     expect(find.byKey(const Key('summary-title')), findsOneWidget);
     expect(h.signal.calls, isEmpty);
   });
@@ -115,14 +124,60 @@ void main() {
     expect(h.signal.plays, ['play beep vib']);
   });
 
-  testWidgets('переключатель на экране упражнения включает автозапуск', (t) async {
+  testWidgets('переключатель на экране упражнения включает автозапуск только ему', (t) async {
     await open(t, pulldown);
     await t.ensureVisible(find.byKey(const Key('rest-auto')));
     await t.tap(find.byKey(const Key('rest-auto')));
     await t.pumpAndSettle();
-    expect((await TimerSettings.load(h.meta)).restEnabled, isTrue);
+    expect((await RestStore(h.meta).of(pulldown))!.auto, isTrue);
+    expect((await RestStore(h.meta).of(seatedRow))!.auto, isFalse);
     await tapText(t, 'Готово — подход 1');
     expect(panel, findsOneWidget);
+  });
+
+  testWidgets('у планки по умолчанию отдых 0:20', (t) async {
+    await open(t, plank);
+    expect(find.text('Отдых 0:20'), findsOneWidget);
+  });
+
+  testWidgets('значок вверху: выключенный отдых убирает строку, длительность меняется', (t) async {
+    await open(t, pulldown);
+    await t.tap(find.byKey(const Key('rest-settings')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('rest-minus')));
+    await t.pumpAndSettle();
+    expect(find.text('2:55'), findsOneWidget);
+    await t.tap(find.byKey(const Key('rest-enabled')));
+    await t.pumpAndSettle();
+    await t.tapAt(const Offset(10, 10));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('rest-start')), findsNothing);
+    expect(find.textContaining('Отдых'), findsNothing);
+    expect(await RestStore(h.meta).of(pulldown),
+        const RestSettings(enabled: false, seconds: 175));
+    await t.tap(find.byKey(const Key('rest-settings')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('rest-enabled')));
+    await t.pumpAndSettle();
+    await t.tapAt(const Offset(10, 10));
+    await t.pumpAndSettle();
+    expect(find.text('Отдых 2:55'), findsOneWidget);
+  });
+
+  testWidgets('выключенный отдых не запускается, даже с «авто»', (t) async {
+    await RestStore(h.meta)
+        .set(pulldown, const RestSettings(enabled: false, auto: true));
+    await open(t, pulldown);
+    await tapText(t, 'Готово — подход 1');
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('у кардио нет ни строки отдыха, ни значка', (t) async {
+    await open(t, rowing);
+    expect(find.byKey(const Key('rest-start')), findsNothing);
+    expect(find.byKey(const Key('rest-settings')), findsNothing);
+    await tapText(t, 'Готово');
+    expect(panel, findsNothing);
   });
 
   testWidgets('таймер отдыха стоит над «Готово», заметка — в самом низу', (t) async {

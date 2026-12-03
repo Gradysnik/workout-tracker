@@ -8,6 +8,10 @@ abstract class SheetsGateway {
   Future<String> createSpreadsheet(
       String title, Map<String, List<String>> headersBySheet);
 
+  /// Добавляет в таблицу лист с заголовком, если листа с таким названием нет.
+  Future<void> ensureSheet(
+      String spreadsheetId, String sheet, List<String> header);
+
   /// Все строки листа, включая заголовок.
   Future<List<List<Object?>>> readSheet(String spreadsheetId, String sheet);
 

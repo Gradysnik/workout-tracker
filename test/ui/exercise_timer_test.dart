@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workout_tracker/domain/models.dart';
-import 'package:workout_tracker/timer/timer_settings.dart';
+import 'package:workout_tracker/domain/rest.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
 import 'package:workout_tracker/ui/today_screen.dart';
 
@@ -12,14 +12,16 @@ void main() {
   setUp(() async {
     h = Harness();
     await h.seed();
+    await RestStore(h.meta).set(plank, const RestSettings());
   });
-  final panel = find.byKey(const Key('timer-panel'));
+  final panel = timerView;
   final startButton = find.byKey(const Key('timer-start'));
   String value(WidgetTester t, String key) =>
       t.widget<Text>(find.byKey(Key('stepper-$key-value'))).data!;
   Future<void> open(WidgetTester t, ProgramExercise e) =>
       h.pump(t, ExerciseScreen(exercise: e, date: nov(17)));
   Future<void> tapOn(WidgetTester t, Finder f) async {
+    await minimizeTimer(t);
     await t.ensureVisible(f);
     await t.tap(f);
     await t.pumpAndSettle();
@@ -125,7 +127,7 @@ void main() {
   });
 
   testWidgets('«Готово» во время отсчёта запускает таймер отдыха взамен', (t) async {
-    await const TimerSettings(restEnabled: true).save(h.meta);
+    await RestStore(h.meta).set(plank, const RestSettings(auto: true));
     await open(t, plank);
     await tapOn(t, startButton);
     await t.pump(const Duration(seconds: 20));
@@ -143,6 +145,7 @@ void main() {
       await tapOn(t, find.text('Планка'));
       await tapOn(t, find.byIcon(Icons.add).first);
       await tapOn(t, startButton);
+      await minimizeTimer(t);
       await t.pageBack();
       await t.pumpAndSettle();
       await expire(t, wait);
@@ -164,11 +167,13 @@ void main() {
     await t.pumpAndSettle();
     await tapOn(t, find.text('Планка'));
     await tapOn(t, startButton);
+    await minimizeTimer(t);
     await t.pageBack();
     await t.pumpAndSettle();
     await tapOn(t, find.text('Жим гантелей лёжа'));
     await t.pump(const Duration(seconds: 25));
     await tapOn(t, find.text('Стоп'));
+    await minimizeTimer(t);
     await t.pageBack();
     await t.pumpAndSettle();
     await tapOn(t, find.text('Планка'));
@@ -274,6 +279,7 @@ void main() {
     await tapOn(t, find.text('Планка'));
     await tapOn(t, startButton);
     await expire(t, const Duration(seconds: 41));
+    await minimizeTimer(t);
     await t.pageBack();
     await t.pumpAndSettle();
     await expire(t, const Duration(seconds: 200));
@@ -283,10 +289,33 @@ void main() {
   });
 
   testWidgets('отдых после ручного «Готово» подход не запускает', (t) async {
-    await const TimerSettings(restEnabled: true).save(h.meta);
+    await RestStore(h.meta).set(plank, const RestSettings(auto: true));
     await open(t, plank);
     await tapOn(t, find.text('Готово — подход 1'));
     await expire(t, const Duration(seconds: 200));
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('после кардио отдыха нет, и уведомление о нём не планируется', (t) async {
+    await open(t, rowing);
+    await tapOn(t, startButton);
+    await lifecycle(t, hidden);
+    expect(h.signal.alerts, hasLength(1));
+    await lifecycle(t, visible);
+    await expire(t, const Duration(minutes: 6));
+    expect(await logged(), hasLength(1));
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('с выключенным отдыхом планка только записывается', (t) async {
+    await RestStore(h.meta).set(plank, const RestSettings(enabled: false));
+    await open(t, plank);
+    await tapOn(t, startButton);
+    await lifecycle(t, hidden);
+    expect(h.signal.alerts, hasLength(1));
+    await lifecycle(t, visible);
+    await expire(t, const Duration(seconds: 41));
+    expect(await logged(), hasLength(1));
     expect(panel, findsNothing);
   });
 }

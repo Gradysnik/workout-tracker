@@ -66,6 +66,31 @@ class GoogleSheetsGateway implements SheetsGateway {
       });
 
   @override
+  Future<void> ensureSheet(
+          String spreadsheetId, String sheet, List<String> header) =>
+      _with((client) async {
+        final api = sheets.SheetsApi(client);
+        final meta = await api.spreadsheets
+            .get(spreadsheetId, $fields: 'sheets.properties(title)');
+        if (meta.sheets!.any((s) => s.properties!.title == sheet)) return;
+        await api.spreadsheets.batchUpdate(
+            sheets.BatchUpdateSpreadsheetRequest(requests: [
+              sheets.Request(
+                  addSheet: sheets.AddSheetRequest(
+                      properties: sheets.SheetProperties(
+                          title: sheet,
+                          gridProperties:
+                              sheets.GridProperties(frozenRowCount: 1))))
+            ]),
+            spreadsheetId);
+        await api.spreadsheets.values.update(
+            sheets.ValueRange(values: [header]),
+            spreadsheetId,
+            _range(sheet, 'A1'),
+            valueInputOption: 'RAW');
+      });
+
+  @override
   Future<List<List<Object?>>> readSheet(String spreadsheetId, String sheet) =>
       _with((client) async {
         final range = await sheets.SheetsApi(client).spreadsheets.values.get(

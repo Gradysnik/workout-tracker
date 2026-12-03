@@ -1,5 +1,7 @@
 import '../data/stores.dart';
+import '../domain/exercise_key.dart';
 import '../domain/models.dart';
+import '../domain/rest.dart';
 import 'sheet_codec.dart';
 import 'sheets_gateway.dart';
 
@@ -14,7 +16,11 @@ class SyncReport {
 }
 
 class SyncService {
-  SyncService(this._gateway, this._journal, this._program, this._meta);
+  SyncService(this._gateway, this._journal, this._program, this._meta)
+      : rest = RestStore(_meta);
+
+  /// Настройки отдыха: их копия лежит в листе «Отдых».
+  final RestStore rest;
 
   final SheetsGateway _gateway;
   final JournalStore _journal;
@@ -124,6 +130,76 @@ class SyncService {
     return pending.length;
   }
 
+  /// Сводит настройки отдыха с листом: изменённое на телефоне пишется в лист,
+  /// остальное берётся из него, недостающим упражнениям добавляются строки.
+  /// Строки не удаляются и не переставляются. Возвращает ошибки заполнения.
+  Future<List<String>> _syncRest() async {
+    final id = await ensureSpreadsheet();
+    await _gateway.ensureSheet(id, restSheet, restHeader);
+    final sheet = await _gateway.readSheet(id, restSheet);
+    if (sheet.every((r) => r.every((c) => '${c ?? ''}'.trim().isEmpty))) {
+      await _gateway.updateRow(id, restSheet, 1, restHeader);
+    } else if ([for (final c in sheet.first) '${c ?? ''}'.trim()]
+            .take(restHeader.length)
+            .join('|') !=
+        restHeader.join('|')) {
+      return ['Лист «$restSheet»: первая строка не похожа на заголовок '
+          '(${restHeader.join(', ')}), лист не изменён'];
+    }
+
+    final exercises = <String, ProgramExercise>{};
+    for (final e in await _program.program()) {
+      exercises.putIfAbsent(exerciseKey(e.name), () => e);
+    }
+    final local = await rest.entries();
+    final parsed = parseRest(sheet);
+    final next = <String, RestEntry>{};
+
+    for (final MapEntry(:key, value: number) in parsed.names.entries) {
+      final own = local[key];
+      if (own != null && own.dirty) {
+        final name = '${sheet[number - 1].first}'.trim();
+        await _gateway.updateRow(
+            id, restSheet, number, restToCells(name, own.settings));
+        next[key] = RestEntry(name, own.settings);
+      }
+    }
+    for (final row in parsed.rows) {
+      final key = exerciseKey(row.name);
+      if (next.containsKey(key)) continue;
+      final exercise = exercises[key];
+      final fallback =
+          defaultRest(exercise?.type ?? ExerciseType.strength);
+      if (fallback == null) continue;
+      next[key] = RestEntry(
+          row.name,
+          fallback.copyWith(
+              enabled: row.enabled, seconds: row.seconds, auto: row.auto));
+    }
+
+    final missing = <String, RestEntry>{
+      for (final MapEntry(:key, :value) in exercises.entries)
+        if (defaultRest(value.type) case final fallback?
+            when !parsed.names.containsKey(key))
+          key: RestEntry(value.name, local[key]?.settings ?? fallback),
+      // Настроенное для упражнения, которого уже нет в программе.
+      for (final MapEntry(:key, :value) in local.entries)
+        if (value.dirty && !parsed.names.containsKey(key))
+          key: RestEntry(value.name, value.settings),
+    };
+    if (missing.isNotEmpty) {
+      await _gateway.appendRows(id, restSheet,
+          [for (final m in missing.values) restToCells(m.name, m.settings)]);
+    }
+    // Значения по умолчанию на телефоне не записываются.
+    next.addAll({
+      for (final MapEntry(:key, :value) in missing.entries)
+        if (local.containsKey(key)) key: value
+    });
+    await rest.applySynced(local, next);
+    return parsed.errors;
+  }
+
   /// Заново загружает журнал из таблицы, предварительно отправив своё.
   ///
   /// Возвращает строки листа, которые не удалось разобрать. Если такие есть,
@@ -148,7 +224,11 @@ class SyncService {
     try {
       final errors = await _pullProgram();
       final pushed = await _pushJournal();
-      return SyncReport(programErrors: errors, pushed: pushed);
+      // Последним: сбой этого листа не должен задерживать программу и журнал.
+      final restErrors = await _syncRest();
+      return SyncReport(
+          programErrors: lastProgramErrors = [...errors, ...restErrors],
+          pushed: pushed);
     } catch (e) {
       return SyncReport(programErrors: lastProgramErrors, failure: e);
     }

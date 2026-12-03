@@ -175,15 +175,14 @@ void main() {
   test('настройки: значения по умолчанию, сохранение и испорченные данные', () async {
     final meta = MemoryMetaStore();
     var s = await TimerSettings.load(meta);
-    expect((s.restEnabled, s.restSeconds, s.sound, s.vibration, s.tone),
-        (false, 180, true, true, AlertTone.beep));
-    await s.copyWith(restEnabled: true, restSeconds: 90, tone: AlertTone.double_).save(meta);
+    expect((s.sound, s.vibration, s.tone), (true, true, AlertTone.beep));
+    await s.copyWith(sound: false, tone: AlertTone.double_).save(meta);
     s = await TimerSettings.load(meta);
-    expect((s.restEnabled, s.restSeconds, s.tone), (true, 90, AlertTone.double_));
-    for (final bad in ['мусор', '[]', '{"restSeconds":"x","tone":"нет","restEnabled":1}', '{"restSeconds":-5}']) {
+    expect((s.sound, s.tone), (false, AlertTone.double_));
+    for (final bad in ['мусор', '[]', '{"tone":"нет","sound":1}']) {
       await meta.set(TimerSettings.metaKey, bad);
       s = await TimerSettings.load(meta);
-      expect((s.restEnabled, s.restSeconds, s.tone), (false, 180, AlertTone.beep), reason: bad);
+      expect((s.sound, s.tone), (true, AlertTone.beep), reason: bad);
     }
   });
 }

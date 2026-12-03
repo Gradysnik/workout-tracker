@@ -74,6 +74,18 @@ class FakeTimerSignal implements TimerSignal {
   }
 }
 
+/// Идущий таймер в любом виде: большой или полосой внизу.
+final timerView = find.byWidgetPredicate(
+    (w) => w.key == const Key('timer-panel') || w.key == const Key('timer-big'));
+
+/// Сворачивает большой таймер, если он закрывает экран.
+Future<void> minimizeTimer(WidgetTester t) async {
+  final button = find.byKey(const Key('timer-minimize'));
+  if (button.evaluate().isEmpty) return;
+  await t.tap(button);
+  await t.pumpAndSettle();
+}
+
 class Harness {
   final signal = FakeTimerSignal();
   final journal = MemoryJournalStore();

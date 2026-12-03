@@ -1,4 +1,6 @@
+import '../domain/exercise_key.dart';
 import '../domain/models.dart';
+import '../domain/rest.dart';
 
 const programHeader = [
   'Тренировка', 'Порядок', 'Упражнение', 'Тип', 'Подходы', 'Повторы',
@@ -10,6 +12,9 @@ const journalHeader = [
   'Повторы', 'Секунды', 'Минуты', 'Ккал', 'Заметка',
 ];
 
+const restHeader = ['Упражнение', 'Отдых', 'Секунды', 'Авто'];
+
+const restSheet = 'Отдых';
 const programSheet = 'Программа';
 const scheduleSheet = 'Расписание';
 const journalSheet = 'Журнал';
@@ -166,6 +171,67 @@ ParseResult<JournalRow> parseJournal(List<List<Object?>> rows) =>
         note: _text(row, 11),
       );
     });
+
+/// Строка листа «Отдых»; null в поле — ячейка пустая.
+class RestRow {
+  const RestRow(this.number, this.name, {this.enabled, this.seconds, this.auto});
+
+  /// Номер строки в листе, с 1.
+  final int number;
+  final String name;
+  final bool? enabled;
+  final int? seconds;
+  final bool? auto;
+}
+
+/// Названия всех непустых строк и разобранные из них; у неразобранных — ошибка.
+({Map<String, int> names, List<RestRow> rows, List<String> errors}) parseRest(
+    List<List<Object?>> sheet) {
+  final names = <String, int>{};
+  final rows = <RestRow>[];
+  final errors = <String>[];
+  for (var i = 1; i < sheet.length; i++) {
+    final cells = sheet[i];
+    final name = _text(cells, 0);
+    if (name.isEmpty) continue;
+    // Повтор названия не действует: работает первая строка.
+    if (names.containsKey(exerciseKey(name))) continue;
+    names[exerciseKey(name)] = i + 1;
+    try {
+      final seconds = _numberIn(cells, 2, 'Секунды')?.round();
+      if (seconds != null &&
+          (seconds < RestSettings.minSeconds ||
+              seconds > RestSettings.maxSeconds)) {
+        throw FormatException('в колонке «Секунды» должно быть от '
+            '${RestSettings.minSeconds} до ${RestSettings.maxSeconds}');
+      }
+      rows.add(RestRow(i + 1, name,
+          enabled: _flag(cells, 1, 'Отдых'),
+          seconds: seconds,
+          auto: _flag(cells, 3, 'Авто')));
+    } on FormatException catch (e) {
+      errors.add('$restSheet, строка ${i + 1}: ${e.message}');
+    }
+  }
+  return (names: names, rows: rows, errors: errors);
+}
+
+bool? _flag(List<Object?> row, int i, String column) {
+  switch (_text(row, i).toLowerCase()) {
+    case '':
+      return null;
+    case 'да' || 'true':
+      return true;
+    case 'нет' || 'false':
+      return false;
+    default:
+      throw FormatException(
+          'в колонке «$column» должно быть «да» или «нет», а там «${_text(row, i)}»');
+  }
+}
+
+List<Object?> restToCells(String name, RestSettings s) =>
+    [name, s.enabled ? 'да' : 'нет', s.seconds, s.auto ? 'да' : 'нет'];
 
 Object _numCell(num? v) {
   if (v == null) return '';
