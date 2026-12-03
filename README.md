@@ -36,6 +36,8 @@ flutter run -d web-server --dart-define=DEMO=true
 
 ## Устройство
 
+Подробная карта — в [docs/architecture.md](docs/architecture.md), правила правок — в [CLAUDE.md](CLAUDE.md).
+
 | Каталог | Что внутри |
 |---|---|
 | `lib/domain` | Модели, выбор тренировки дня, подстановка значений, расчёт прогресса |
