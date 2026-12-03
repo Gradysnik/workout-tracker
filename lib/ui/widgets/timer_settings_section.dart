@@ -46,6 +46,7 @@ class TimerSettingsSection extends ConsumerWidget {
           },
         ),
         ListTile(
+          leading: const SizedBox(width: 24),
           title: const Text('Длительность отдыха'),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
