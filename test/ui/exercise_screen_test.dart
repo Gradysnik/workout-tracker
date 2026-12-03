@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workout_tracker/domain/exercise_key.dart';
+import 'package:workout_tracker/domain/finished.dart';
 import 'package:workout_tracker/domain/models.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
 import 'package:workout_tracker/ui/progress_screen.dart';
@@ -226,5 +228,47 @@ void main() {
     expect(find.byKey(const Key('summary-title')), findsOneWidget);
     expect(find.text('Тренировка окончена, ты красавчик! 💪'), findsOneWidget);
     expect(find.text('Гребной тренажёр'), findsOneWidget);
+  });
+
+  Future<void> tapFinish(WidgetTester t) async {
+    final button = find.byKey(const Key('finish-exercise'));
+    await t.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).first);
+    await t.tap(button);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('«Закончить упражнение» ставит отметку и открывает следующее', (t) async {
+    await open(t, seatedRow);
+    await tapFinish(t);
+    expect(await loadFinished(h.meta, nov(17)), {exerciseKey(seatedRow.name)});
+    expect(value(t, 'minutes'), '5');
+    expect(await today(seatedRow), isEmpty);
+  });
+
+  testWidgets('закрытие последнего невыполненного открывает итог', (t) async {
+    await h.program.replace(const [pulldown], const []);
+    await open(t, pulldown);
+    await tapFinish(t);
+    expect(find.byKey(const Key('summary-title')), findsOneWidget);
+  });
+
+  testWidgets('закрытое упражнение можно вернуть в работу', (t) async {
+    await setFinished(h.meta, nov(17), exerciseKey(pulldown.name), true);
+    await open(t, pulldown);
+    await t.scrollUntilVisible(find.text('Вернуть в работу'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tapFinish(t);
+    expect(await loadFinished(h.meta, nov(17)), isEmpty);
+    expect(find.text('Закончить упражнение'), findsOneWidget);
+  });
+
+  testWidgets('у выполненного по подходам кнопки закрытия нет', (t) async {
+    for (var i = 1; i <= 4; i++) {
+      await h.journal.upsert(jr(17, pulldown, i, w: 60, r: 10));
+    }
+    await open(t, pulldown);
+    await t.drag(find.byType(Scrollable).first, const Offset(0, -2000));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('finish-exercise')), findsNothing);
   });
 }

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/exercise_key.dart';
+import '../domain/finished.dart';
 import '../domain/models.dart';
 import '../domain/prefill.dart';
 import '../providers.dart';
@@ -34,9 +35,11 @@ final _planProvider = FutureProvider.autoDispose
     .family<List<ExerciseStatus>, ({String workout, DateTime date})>(
         (ref, arg) async {
   ref.watch(revisionProvider);
+  ref.watch(marksProvider);
+  final journal = ref.watch(journalStoreProvider);
+  final meta = ref.watch(metaStoreProvider);
   final program = await ref.watch(programStoreProvider).program();
-  return loadExercises(
-      ref.watch(journalStoreProvider), program, arg.workout, arg.date);
+  return loadExercises(journal, meta, program, arg.workout, arg.date);
 });
 
 /// Ввод подходов упражнения [exercise] за дату [date].
@@ -149,6 +152,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
 
   Future<List<ExerciseStatus>> _freshPlan() async => loadExercises(
       ref.read(journalStoreProvider),
+      ref.read(metaStoreProvider),
       await ref.read(programStoreProvider).program(),
       _ex.workout,
       dateOnly(widget.date));
@@ -164,6 +168,21 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   void _openExercise(ProgramExercise e) =>
       Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
           builder: (_) => ExerciseScreen(exercise: e, date: widget.date)));
+
+  /// Закрывает упражнение при любом числе подходов (или возвращает в работу)
+  /// и после закрытия ведёт дальше по плану.
+  Future<void> _setClosed(bool closed) async {
+    await setFinished(ref.read(metaStoreProvider), dateOnly(widget.date),
+        exerciseKey(_ex.name), closed);
+    if (!mounted) return;
+    ref.read(marksProvider.notifier).bump();
+    if (!closed) return;
+    final following = _following(await _freshPlan());
+    if (!mounted) return;
+    following.isEmpty
+        ? _openSummary(replace: true)
+        : _openExercise(following.first);
+  }
 
   /// Невыполненные упражнения тренировки: сначала пропущенные и недоделанные
   /// (те, что стоят в плане раньше текущего), затем идущие после него.
@@ -299,6 +318,9 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         .watch(_planProvider((workout: _ex.workout, date: dateOnly(widget.date))))
         .value;
     final following = plan == null ? <ProgramExercise>[] : _following(plan);
+    final mine = plan
+        ?.where((s) => exerciseKey(s.exercise.name) == exerciseKey(_ex.name))
+        .firstOrNull;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
@@ -441,6 +463,17 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
           icon: const Icon(Icons.show_chart),
           label: const Text('График прогресса'),
         ),
+        if (editing == null &&
+            mine != null &&
+            (mine.closed || mine.setsDone < _ex.sets))
+          TextButton(
+            key: const Key('finish-exercise'),
+            style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.onSurfaceVariant),
+            onPressed: () => _setClosed(!mine.closed),
+            child: Text(
+                mine.closed ? 'Вернуть в работу' : 'Закончить упражнение'),
+          ),
       ],
     );
   }
