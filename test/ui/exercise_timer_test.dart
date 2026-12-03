@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workout_tracker/domain/models.dart';
-import 'package:workout_tracker/timer/timer_settings.dart';
+import 'package:workout_tracker/domain/rest.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
 import 'package:workout_tracker/ui/today_screen.dart';
 
@@ -12,6 +12,7 @@ void main() {
   setUp(() async {
     h = Harness();
     await h.seed();
+    await RestStore(h.meta).set(plank, const RestSettings());
   });
   final panel = find.byKey(const Key('timer-panel'));
   final startButton = find.byKey(const Key('timer-start'));
@@ -125,7 +126,7 @@ void main() {
   });
 
   testWidgets('«Готово» во время отсчёта запускает таймер отдыха взамен', (t) async {
-    await const TimerSettings(restEnabled: true).save(h.meta);
+    await RestStore(h.meta).set(plank, const RestSettings(auto: true));
     await open(t, plank);
     await tapOn(t, startButton);
     await t.pump(const Duration(seconds: 20));
@@ -283,10 +284,33 @@ void main() {
   });
 
   testWidgets('отдых после ручного «Готово» подход не запускает', (t) async {
-    await const TimerSettings(restEnabled: true).save(h.meta);
+    await RestStore(h.meta).set(plank, const RestSettings(auto: true));
     await open(t, plank);
     await tapOn(t, find.text('Готово — подход 1'));
     await expire(t, const Duration(seconds: 200));
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('после кардио отдыха нет, и уведомление о нём не планируется', (t) async {
+    await open(t, rowing);
+    await tapOn(t, startButton);
+    await lifecycle(t, hidden);
+    expect(h.signal.alerts, hasLength(1));
+    await lifecycle(t, visible);
+    await expire(t, const Duration(minutes: 6));
+    expect(await logged(), hasLength(1));
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('с выключенным отдыхом планка только записывается', (t) async {
+    await RestStore(h.meta).set(plank, const RestSettings(enabled: false));
+    await open(t, plank);
+    await tapOn(t, startButton);
+    await lifecycle(t, hidden);
+    expect(h.signal.alerts, hasLength(1));
+    await lifecycle(t, visible);
+    await expire(t, const Duration(seconds: 41));
+    expect(await logged(), hasLength(1));
     expect(panel, findsNothing);
   });
 }

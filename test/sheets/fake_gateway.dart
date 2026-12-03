@@ -8,6 +8,9 @@ class FakeSheetsGateway implements SheetsGateway {
   bool failAfterAppend = false;
   bool offline = false;
 
+  /// Лист, любое чтение которого падает.
+  String? failSheet;
+
   /// Вызывается посреди отправки, после добавления строк в лист.
   Future<void> Function()? onAppend;
 
@@ -40,8 +43,17 @@ class FakeSheetsGateway implements SheetsGateway {
   }
 
   @override
+  Future<void> ensureSheet(
+      String spreadsheetId, String sheet, List<String> header) async {
+    _net('ensure $sheet');
+    spreadsheets[spreadsheetId]!
+        .putIfAbsent(sheet, () => [List<Object?>.of(header)]);
+  }
+
+  @override
   Future<List<List<Object?>>> readSheet(String spreadsheetId, String sheet) async {
     _net('read $sheet');
+    if (sheet == failSheet) throw Exception('нет доступа к листу');
     return [for (final r in spreadsheets[spreadsheetId]![sheet]!) List.of(r)];
   }
 
@@ -61,7 +73,10 @@ class FakeSheetsGateway implements SheetsGateway {
   Future<void> updateRow(String spreadsheetId, String sheet, int rowNumber,
       List<Object?> cells) async {
     _net('update $sheet $rowNumber');
-    spreadsheets[spreadsheetId]![sheet]![rowNumber - 1] = List.of(cells);
+    final rows = spreadsheets[spreadsheetId]![sheet]!;
+    rowNumber > rows.length
+        ? rows.add(List.of(cells))
+        : rows[rowNumber - 1] = List.of(cells);
   }
 
   @override

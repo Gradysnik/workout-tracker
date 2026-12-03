@@ -7,6 +7,7 @@ import 'data/stores.dart';
 import 'domain/finished.dart';
 import 'domain/exercise_key.dart';
 import 'domain/models.dart';
+import 'domain/rest.dart';
 import 'domain/today_selector.dart';
 import 'sheets/google_auth.dart';
 import 'sheets/sync_service.dart';
@@ -63,6 +64,26 @@ class SelectedWorkout extends Notifier<String?> {
 
 final selectedWorkoutProvider =
     NotifierProvider<SelectedWorkout, String?>(SelectedWorkout.new);
+
+/// Настройки отдыха; с синхронизацией — то же хранилище, что и у неё, чтобы
+/// пришедшее из таблицы сразу было видно.
+final restStoreProvider = Provider<RestStore>((ref) =>
+    ref.watch(syncServiceProvider)?.rest ??
+    RestStore(ref.watch(metaStoreProvider)));
+
+final restEntriesProvider = StreamProvider<Map<String, RestEntry>>((ref) {
+  final store = ref.watch(restStoreProvider);
+  return Stream.multi((controller) {
+    Future<void> emit() async {
+      final entries = await store.entries();
+      if (!controller.isClosed) controller.add(entries);
+    }
+
+    final sub = store.changes.listen((_) => emit());
+    controller.onCancel = sub.cancel;
+    emit();
+  });
+});
 
 /// Растёт при изменении отметок «закончено»: у MetaStore нет своих событий.
 class Marks extends Notifier<int> {

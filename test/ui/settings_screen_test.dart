@@ -33,16 +33,10 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets('таймер отдыха: включение и длительность', (t) async {
+  testWidgets('отдыха в общих настройках нет: он у каждого упражнения', (t) async {
     await h.pump(t, const SettingsScreen());
-    await press(t, find.text('Таймер отдыха'));
-    await reveal(t, find.text('3:00'));
-    await press(t, find.byKey(const Key('rest-plus')));
-    expect(find.text('3:15'), findsOneWidget);
-    await press(t, find.byKey(const Key('rest-minus')));
-    await press(t, find.byKey(const Key('rest-minus')));
-    final saved = await TimerSettings.load(h.meta);
-    expect((saved.restEnabled, saved.restSeconds), (true, 165));
+    expect(find.text('Таймер отдыха'), findsNothing);
+    expect(find.text('Длительность отдыха'), findsNothing);
   });
 
   testWidgets('сигнал: звук, вибрация, мелодия и проверка', (t) async {
