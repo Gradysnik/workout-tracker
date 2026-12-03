@@ -3,15 +3,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/exercise_key.dart';
 import '../domain/models.dart';
+import '../domain/rest.dart';
 import '../providers.dart';
 import 'format.dart';
-import 'widgets/stepper_field.dart';
-
-const _typeLabels = {
-  ExerciseType.strength: 'Силовое',
-  ExerciseType.timed: 'Время',
-  ExerciseType.cardio: 'Кардио',
-};
+import 'widgets/exercise_form.dart';
 
 const _weekdayLong = [
   'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота',
@@ -28,9 +23,13 @@ class _Workout {
 /// (если вход выполнен) и в локальное хранилище.
 class ProgramEditorScreen extends ConsumerStatefulWidget {
   const ProgramEditorScreen(
-      {super.key, required this.program, required this.schedule});
+      {super.key, required this.program, required this.schedule, this.focus});
   final List<ProgramExercise> program;
   final List<ScheduleEntry> schedule;
+
+  /// Тренировка, с которой пришли: показывается первой, над расписанием.
+  /// Порядок сохранения от этого не меняется.
+  final String? focus;
 
   @override
   ConsumerState<ProgramEditorScreen> createState() =>
@@ -43,6 +42,10 @@ class _ProgramEditorScreenState extends ConsumerState<ProgramEditorScreen> {
   /// Тренировка на каждый день недели (1..7); null — отдых.
   late final Map<int, String?> _days;
   var _saving = false;
+
+  /// Отдых, изменённый в формах, по ключам упражнений; применяется при
+  /// сохранении.
+  final _rest = <String, RestSettings>{};
 
   @override
   void initState() {
@@ -152,16 +155,17 @@ class _ProgramEditorScreenState extends ConsumerState<ProgramEditorScreen> {
 
   /// [index] == null — новое упражнение в конец.
   Future<void> _editExercise(_Workout w, int? index) async {
-    final result = await showModalBottomSheet<_SheetResult>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _ExerciseSheet(
-        workout: w.name,
-        initial: index == null ? null : w.items[index],
-      ),
-    );
+    final initial = index == null ? null : w.items[index];
+    final rest = initial == null
+        ? null
+        : _rest[exerciseKey(initial.name)] ??
+            await storedRest(ref, initial.name);
+    if (!mounted) return;
+    final result = await showExerciseForm(context,
+        workout: w.name, initial: initial, rest: rest);
     if (result == null) return;
+    final chosen = result.rest;
+    if (chosen != null) _rest[exerciseKey(result.exercise!.name)] = chosen;
     setState(() {
       if (result.delete) {
         w.items = [...w.items]..removeAt(index!);
@@ -229,6 +233,11 @@ class _ProgramEditorScreenState extends ConsumerState<ProgramEditorScreen> {
       setState(() => _saving = false);
       return _snack('Не удалось сохранить в таблицу: $e');
     }
+    if (!mounted) return;
+    await applyRest(ref, ScaffoldMessenger.of(context), [
+      for (final e in program)
+        if (_rest[exerciseKey(e.name)] case final rest?) (e, rest),
+    ]);
     if (mounted) Navigator.of(context).pop(true);
   }
 
@@ -251,7 +260,16 @@ class _ProgramEditorScreenState extends ConsumerState<ProgramEditorScreen> {
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
-        children: [
+        children: widget.focus == null
+            ? [..._scheduleSection(theme, options), const Divider(height: 32),
+                ..._workoutsSection(theme)]
+            : [..._workoutsSection(theme), const Divider(height: 32),
+                ..._scheduleSection(theme, options)],
+      ),
+    );
+  }
+
+  List<Widget> _scheduleSection(ThemeData theme, List<String> options) => [
           Text('Расписание', style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           for (var d = 1; d <= 7; d++)
@@ -273,7 +291,9 @@ class _ProgramEditorScreenState extends ConsumerState<ProgramEditorScreen> {
                 onChanged: (v) => setState(() => _days[d] = v),
               ),
             ),
-          const Divider(height: 32),
+  ];
+
+  List<Widget> _workoutsSection(ThemeData theme) => [
           Row(
             children: [
               Expanded(
@@ -286,10 +306,15 @@ class _ProgramEditorScreenState extends ConsumerState<ProgramEditorScreen> {
               ),
             ],
           ),
-          for (final w in _workouts) _workoutCard(theme, w),
-        ],
-      ),
-    );
+          for (final w in _shown) _workoutCard(theme, w),
+        ];
+
+  /// Тренировки в порядке показа: сначала та, с которой пришли.
+  List<_Workout> get _shown {
+    final focus = widget.focus;
+    if (focus == null) return _workouts;
+    bool mine(_Workout w) => exerciseKey(w.name) == exerciseKey(focus);
+    return [..._workouts.where(mine), ..._workouts.where((w) => !mine(w))];
   }
 
   Widget _workoutCard(ThemeData theme, _Workout w) {
@@ -351,171 +376,6 @@ class _ProgramEditorScreenState extends ConsumerState<ProgramEditorScreen> {
                 icon: const Icon(Icons.add),
                 label: const Text('Упражнение'),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SheetResult {
-  const _SheetResult.save(ProgramExercise this.exercise) : delete = false;
-  const _SheetResult.remove()
-      : exercise = null,
-        delete = true;
-  final ProgramExercise? exercise;
-  final bool delete;
-}
-
-class _ExerciseSheet extends StatefulWidget {
-  const _ExerciseSheet({required this.workout, this.initial});
-  final String workout;
-  final ProgramExercise? initial;
-
-  @override
-  State<_ExerciseSheet> createState() => _ExerciseSheetState();
-}
-
-class _ExerciseSheetState extends State<_ExerciseSheet> {
-  late final _name = TextEditingController(text: widget.initial?.name ?? '');
-  late final _reps =
-      TextEditingController(text: widget.initial?.repsTarget ?? '');
-  late final _note = TextEditingController(text: widget.initial?.note ?? '');
-  late var _type = widget.initial?.type ?? ExerciseType.strength;
-  late var _sets = (widget.initial?.sets ?? 3).toDouble();
-  late var _drop = widget.initial?.dropSet ?? false;
-  late var _step = widget.initial?.weightStep ?? 2.5;
-  String? _error;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _reps.dispose();
-    _note.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      setState(() => _error = 'Введите название');
-      return;
-    }
-    final strength = _type == ExerciseType.strength;
-    Navigator.of(context).pop(_SheetResult.save(ProgramExercise(
-      workout: widget.workout,
-      order: widget.initial?.order ?? 0,
-      name: name,
-      type: _type,
-      sets: _sets.round().clamp(1, 99),
-      repsTarget: _reps.text.trim(),
-      dropSet: strength && _drop,
-      weightStep: strength ? _step : 2.5,
-      note: _note.text.trim(),
-    )));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strength = _type == ExerciseType.strength;
-    return Padding(
-      padding:
-          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(widget.initial == null ? 'Новое упражнение' : 'Упражнение',
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('ex-name'),
-              controller: _name,
-              autofocus: widget.initial == null,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                  labelText: 'Название',
-                  errorText: _error,
-                  helperText: widget.initial == null
-                      ? null
-                      : 'История и графики привязаны к названию'),
-            ),
-            const SizedBox(height: 12),
-            SegmentedButton<ExerciseType>(
-              key: const Key('ex-type'),
-              showSelectedIcon: false,
-              segments: [
-                for (final t in ExerciseType.values)
-                  ButtonSegment(value: t, label: Text(_typeLabels[t]!)),
-              ],
-              selected: {_type},
-              onSelectionChanged: (s) => setState(() => _type = s.first),
-            ),
-            const SizedBox(height: 12),
-            StepperField(
-              key: const Key('stepper-sets'),
-              label: 'Подходы',
-              value: _sets,
-              step: 1,
-              integer: true,
-              onChanged: (v) => setState(() => _sets = v < 1 ? 1 : v),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('ex-reps'),
-              controller: _reps,
-              decoration: InputDecoration(
-                  labelText: switch (_type) {
-                ExerciseType.strength => 'Повторы (например 8–10)',
-                ExerciseType.timed => 'Секунды (например 30–45)',
-                ExerciseType.cardio => 'Цель',
-              }),
-            ),
-            if (strength) ...[
-              const SizedBox(height: 12),
-              StepperField(
-                key: const Key('stepper-step'),
-                label: 'Шаг веса, кг',
-                value: _step,
-                step: 0.5,
-                onChanged: (v) => setState(() => _step = v <= 0 ? 0.5 : v),
-              ),
-              SwitchListTile(
-                key: const Key('ex-drop'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Дроп-сет'),
-                value: _drop,
-                onChanged: (v) => setState(() => _drop = v),
-              ),
-            ],
-            const SizedBox(height: 4),
-            TextField(
-              key: const Key('ex-note'),
-              controller: _note,
-              decoration: const InputDecoration(labelText: 'Заметка'),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                if (widget.initial != null)
-                  TextButton(
-                    key: const Key('ex-delete'),
-                    onPressed: () =>
-                        Navigator.of(context).pop(const _SheetResult.remove()),
-                    child: const Text('Удалить'),
-                  ),
-                const Spacer(),
-                TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Отмена')),
-                const SizedBox(width: 8),
-                FilledButton(
-                    key: const Key('ex-ok'),
-                    onPressed: _submit,
-                    child: const Text('Готово')),
-              ],
             ),
           ],
         ),

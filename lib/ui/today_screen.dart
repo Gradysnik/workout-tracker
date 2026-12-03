@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../providers.dart';
 import 'exercise_screen.dart';
 import 'format.dart';
+import 'program_editor_screen.dart';
 
 const doneColor = Color(0xFF4ADE80);
 const partialColor = Color(0xFFFACC15);
@@ -52,6 +53,16 @@ class _Body extends ConsumerWidget {
   const _Body(this.data);
   final TodayData data;
 
+  Future<void> _edit(BuildContext context, WidgetRef ref, String workout) async {
+    final store = ref.read(programStoreProvider);
+    final program = await store.program();
+    final schedule = await store.schedule();
+    if (!context.mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ProgramEditorScreen(
+            program: program, schedule: schedule, focus: workout)));
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -71,7 +82,10 @@ class _Body extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
       children: [
         const SyncStatus(),
-        PopupMenuButton<String>(
+        Row(children: [
+          Expanded(child: Align(
+            alignment: Alignment.centerLeft,
+            child: PopupMenuButton<String>(
           tooltip: 'Выбрать тренировку',
           onSelected: (w) =>
               ref.read(selectedWorkoutProvider.notifier).select(w),
@@ -91,7 +105,14 @@ class _Body extends ConsumerWidget {
               ],
             ),
           ),
-        ),
+        ))),
+          TextButton.icon(
+            key: const Key('edit-workout'),
+            onPressed: () => _edit(context, ref, workout),
+            icon: const Icon(Icons.edit, size: 18),
+            label: const Text('Изменить'),
+          ),
+        ]),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(subtitle,

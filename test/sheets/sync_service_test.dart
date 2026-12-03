@@ -234,4 +234,35 @@ void main() {
     await expectLater(sync.savePlan(const [], const []), throwsException);
     expect(await program.program(), isEmpty);
   });
+
+  group('updateExercise', () {
+    const old = ProgramExercise(
+        workout: 'A', order: 2, name: 'Тяга', type: ExerciseType.strength,
+        sets: 3, repsTarget: '8', weightStep: 5);
+    const next = ProgramExercise(
+        workout: 'A', order: 2, name: 'Тяга сверху', type: ExerciseType.strength,
+        sets: 4, repsTarget: '10', weightStep: 5);
+
+    test('переписывает только строку упражнения, не трогая «Порядок» и чужое', () async {
+      await sync.savePlan(const [old], const []);
+      final sheet = gw.only[programSheet]!;
+      final bad = ['A', 1, 'Непонятное', 'йога'];
+      sheet.insert(1, List.of(bad));
+      sheet[2][1] = 7;
+      await sync.updateExercise(old, next);
+      expect(gw.only[programSheet]![1], bad);
+      expect(gw.only[programSheet]![2],
+          programToCells(next)..[1] = 7);
+      expect((await program.program()).map((e) => (e.name, e.sets, e.order)),
+          [('Тяга сверху', 4, 7)]);
+    });
+
+    test('нет такой строки в таблице — ошибка, ничего не меняется', () async {
+      await sync.savePlan(const [old], const []);
+      gw.only[programSheet]!.removeAt(1);
+      await expectLater(sync.updateExercise(old, next), throwsStateError);
+      expect(gw.only[programSheet], [programHeader]);
+      expect(await program.program(), [old]);
+    });
+  });
 }

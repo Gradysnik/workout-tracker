@@ -12,7 +12,8 @@ void main() {
   setUp(() async {
     h = Harness();
     await h.seed();
-    await RestStore(h.meta).set(plank, const RestSettings());
+    await RestStore(h.meta).set(
+        plank, const RestSettings(enabled: true));
   });
   final panel = timerView;
   final startButton = find.byKey(const Key('timer-start'));
@@ -41,7 +42,6 @@ void main() {
     await expire(t, const Duration(seconds: 41));
     expect((await logged()).map((r) => (r.setNo, r.seconds)), [(1, 40)]);
     expect(find.text('Готово — подход 2'), findsOneWidget);
-    // Отдых начинается, даже если автозапуск после «Готово» выключен.
     expect(find.descendant(of: panel, matching: find.text('Отдых')), findsOneWidget);
     expect(h.signal.plays, hasLength(1));
     await tapOn(t, find.text('Стоп'));
@@ -118,6 +118,7 @@ void main() {
   });
 
   testWidgets('«Готово» во время отсчёта останавливает таймер и пишет прошедшее', (t) async {
+    await RestStore(h.meta).set(plank, const RestSettings());
     await open(t, plank);
     await tapOn(t, startButton);
     await t.pump(const Duration(seconds: 25));
@@ -127,7 +128,7 @@ void main() {
   });
 
   testWidgets('«Готово» во время отсчёта запускает таймер отдыха взамен', (t) async {
-    await RestStore(h.meta).set(plank, const RestSettings(auto: true));
+    await RestStore(h.meta).set(plank, const RestSettings(enabled: true));
     await open(t, plank);
     await tapOn(t, startButton);
     await t.pump(const Duration(seconds: 20));
@@ -289,7 +290,7 @@ void main() {
   });
 
   testWidgets('отдых после ручного «Готово» подход не запускает', (t) async {
-    await RestStore(h.meta).set(plank, const RestSettings(auto: true));
+    await RestStore(h.meta).set(plank, const RestSettings(enabled: true));
     await open(t, plank);
     await tapOn(t, find.text('Готово — подход 1'));
     await expire(t, const Duration(seconds: 200));
