@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../providers.dart';
+import 'widgets/timer_settings_section.dart';
 
 final _pendingCountProvider = FutureProvider.autoDispose<int>((ref) async {
   ref.watch(revisionProvider);
@@ -194,6 +195,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onTap: _restore,
               ),
             ],
+            const Divider(),
+            const TimerSettingsSection(),
           ],
         ),
       ),

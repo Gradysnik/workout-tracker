@@ -6,6 +6,9 @@ import 'package:workout_tracker/domain/models.dart';
 import 'package:workout_tracker/providers.dart';
 import 'package:workout_tracker/sheets/google_auth.dart';
 import 'package:workout_tracker/sheets/sync_service.dart';
+import 'package:workout_tracker/timer/timer_controller.dart';
+import 'package:workout_tracker/timer/timer_settings.dart';
+import 'package:workout_tracker/timer/timer_signal.dart';
 
 const wA = 'Спина + Бицепс', wB = 'Грудь + Трицепс', wC = 'Ноги + Кор';
 const rowing = ProgramExercise(workout: wA, order: 1, name: 'Гребной тренажёр', type: ExerciseType.cardio, sets: 1, note: '5 минут.');
@@ -23,7 +26,42 @@ JournalRow jr(int day, ProgramExercise e, int setNo,
     JournalRow(id: 't${_id++}', date: nov(day), workout: e.workout, exercise: e.name,
         setNo: setNo, partNo: part, weight: w, reps: r, seconds: s, minutes: m, kcal: k, note: note);
 
+/// Сигнал без плагина: записывает, о чём его просили.
+class FakeTimerSignal implements TimerSignal {
+  final calls = <String>[];
+  DateTime? scheduledAt;
+  bool permission = true;
+  bool broken = false;
+
+  void _call(String name) {
+    calls.add(name);
+    if (broken) throw StateError('нет плагина');
+  }
+
+  @override
+  Future<bool> requestPermission() async {
+    _call('permission');
+    return permission;
+  }
+
+  @override
+  Future<void> schedule(DateTime at, String title, TimerSettings s) async {
+    _call('schedule');
+    scheduledAt = at;
+  }
+
+  @override
+  Future<void> cancel() async {
+    _call('cancel');
+    scheduledAt = null;
+  }
+
+  @override
+  Future<void> preview(TimerSettings s) async => _call('preview ${s.tone.name}');
+}
+
 class Harness {
+  final signal = FakeTimerSignal();
   final journal = MemoryJournalStore();
   final program = MemoryProgramStore();
   final meta = MemoryMetaStore();
@@ -66,6 +104,8 @@ class Harness {
         clockProvider.overrideWithValue(() => today),
         syncServiceProvider.overrideWithValue(sync),
         googleAuthProvider.overrideWithValue(auth),
+        timerSignalProvider.overrideWithValue(signal),
+        timerClockProvider.overrideWithValue(() => tester.binding.clock.now()),
       ],
       child: MaterialApp(home: home),
     ));

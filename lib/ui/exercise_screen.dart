@@ -10,11 +10,13 @@ import '../domain/finished.dart';
 import '../domain/models.dart';
 import '../domain/prefill.dart';
 import '../providers.dart';
+import '../timer/timer_controller.dart';
 import 'format.dart';
 import 'progress_screen.dart';
 import 'summary_screen.dart';
 import 'today_screen.dart' show doneColor;
 import 'widgets/stepper_field.dart';
+import 'widgets/timer_panel.dart';
 
 typedef _Rows = ({List<JournalRow> today, List<JournalRow> last});
 
@@ -199,9 +201,26 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     if (!mounted) return;
     final mine = plan.where(
         (s) => exerciseKey(s.exercise.name) == exerciseKey(_ex.name));
-    if (mine.any((s) => s.setsDone == _ex.sets) && plan.every((s) => s.done)) {
+    if (!plan.every((s) => s.done)) {
+      await _startRest();
+    } else if (mine.any((s) => s.setsDone == _ex.sets)) {
       _openSummary(replace: false);
     }
+  }
+
+  String get _timerOwner =>
+      '${dateOnly(widget.date).toIso8601String().substring(0, 10)}|'
+      '${exerciseKey(_ex.name)}';
+
+  Future<void> _startRest() async {
+    final settings = await ref.read(timerSettingsProvider.future);
+    if (!mounted || !settings.restEnabled) return;
+    await warnWithoutSignal(
+        ScaffoldMessenger.of(context),
+        ref.read(timerProvider.notifier).start(TimerKind.rest,
+            owner: _timerOwner,
+            total: Duration(seconds: settings.restSeconds),
+            title: 'Отдых окончен'));
   }
 
   Future<List<ExerciseStatus>> _freshPlan() async => loadExercises(
@@ -353,6 +372,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     return Scaffold(
       // Название в теле экрана: длинные названия не помещаются в заголовок.
       appBar: AppBar(title: Text(_ex.workout)),
+      bottomNavigationBar: const TimerPanel(),
       body: SafeArea(
         child: switch (rows) {
           AsyncValue(:final value?) => _body(context, value),

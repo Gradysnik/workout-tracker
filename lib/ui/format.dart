@@ -101,3 +101,9 @@ String? bestText(List<JournalRow> rows) {
   }
   return _part(best);
 }
+
+/// «2:05». Неполная секунда считается целой, чтобы «0:00» не висело на экране.
+String formatClock(Duration d) {
+  final s = (d.inMilliseconds / 1000).ceil();
+  return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+}

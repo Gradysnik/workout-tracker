@@ -1,0 +1,103 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:workout_tracker/domain/models.dart';
+import 'package:workout_tracker/timer/timer_settings.dart';
+import 'package:workout_tracker/ui/exercise_screen.dart';
+
+import 'harness.dart';
+
+void main() {
+  late Harness h;
+  setUp(() async {
+    h = Harness();
+    await h.seed();
+  });
+  final panel = find.byKey(const Key('timer-panel'));
+  Future<void> enable() => const TimerSettings(restEnabled: true).save(h.meta);
+  Future<void> open(WidgetTester t, ProgramExercise e) =>
+      h.pump(t, ExerciseScreen(exercise: e, date: nov(17)));
+  Future<void> tapText(WidgetTester t, String text) async {
+    await t.ensureVisible(find.text(text));
+    await t.tap(find.text(text));
+    await t.pumpAndSettle();
+    await t.pump(const Duration(milliseconds: 600));
+  }
+
+  testWidgets('по умолчанию выключен', (t) async {
+    await open(t, pulldown);
+    await tapText(t, 'Готово — подход 1');
+    expect(panel, findsNothing);
+    expect(h.signal.calls, isEmpty);
+  });
+
+  testWidgets('запускается после «Готово», идёт, продлевается и останавливается', (t) async {
+    await enable();
+    await open(t, pulldown);
+    await t.tap(find.text('Готово — подход 1'));
+    await t.pumpAndSettle();
+    expect(find.descendant(of: panel, matching: find.text('3:00')), findsOneWidget);
+    await t.pump(const Duration(seconds: 60));
+    expect(find.text('2:00'), findsOneWidget);
+    await t.tap(find.text('+30 с'));
+    await t.pump();
+    expect(find.text('2:30'), findsOneWidget);
+    await t.tap(find.text('Стоп'));
+    await t.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(h.signal.scheduledAt, isNull);
+  });
+
+  testWidgets('панель переживает переход к другому упражнению и гаснет в конце', (t) async {
+    await enable();
+    await open(t, pulldown);
+    await tapText(t, 'Готово — подход 1');
+    await t.ensureVisible(find.byKey(const Key('next-exercise')));
+    await t.tap(find.byKey(const Key('next-exercise')));
+    await t.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    await t.pump(const Duration(minutes: 4));
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('не запускается при правке подхода', (t) async {
+    await enable();
+    await h.journal.upsert(jr(17, pulldown, 1, w: 60, r: 10));
+    await open(t, pulldown);
+    await tapText(t, '60×10');
+    await tapText(t, 'Сохранить');
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('не запускается, когда тренировка закончена', (t) async {
+    await enable();
+    await h.program.replace(const [rowing], const []);
+    await open(t, rowing);
+    await tapText(t, 'Готово');
+    expect(find.byKey(const Key('summary-title')), findsOneWidget);
+    expect(h.signal.calls, isEmpty);
+  });
+
+  for (final finishBy in ['Готово — дроп-часть 2', 'Без дроп-части']) {
+    testWidgets('ждёт запланированную дроп-часть: «$finishBy»', (t) async {
+      await enable();
+      for (var i = 1; i <= 3; i++) {
+        await h.journal.upsert(jr(17, seatedRow, i, w: 60, r: 10));
+      }
+      await open(t, seatedRow);
+      await tapText(t, 'Готово — подход 4');
+      expect(panel, findsNothing);
+      await tapText(t, finishBy);
+      expect(panel, findsOneWidget);
+    });
+  }
+
+  testWidgets('без разрешения подход сохраняется, отсчёт идёт, есть предупреждение', (t) async {
+    await enable();
+    h.signal.permission = false;
+    await open(t, pulldown);
+    await tapText(t, 'Готово — подход 1');
+    expect(panel, findsOneWidget);
+    expect(find.text('Сигнала в фоне не будет'), findsOneWidget);
+    expect((await h.journal.rowsOn(nov(17))), hasLength(1));
+  });
+}
