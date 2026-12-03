@@ -18,6 +18,10 @@ void main() {
         channelIdFor(const TimerSettings(sound: false, tone: AlertTone.bell)));
   });
 
+  test('уведомление не выдаёт себя за будильник: «Не беспокоить» действует', () {
+    expect(detailsFor(const TimerSettings()).android!.category, isNull);
+  });
+
   test('мелодии и значок лежат в ресурсах и защищены от сжатия', () {
     for (final tone in AlertTone.values) {
       expect(File('android/app/src/main/res/raw/${tone.file}.wav').existsSync(), isTrue);

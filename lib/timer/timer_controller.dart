@@ -41,11 +41,11 @@ final timerClockProvider =
 class TimerController extends Notifier<ActiveTimer?> {
   Timer? _expiry;
 
-  /// Последний отсчёт упражнения, дошедший до конца: его длительность ещё не
-  /// записана, и вернувшийся на экран должен увидеть её в поле.
+  /// Последний законченный или остановленный отсчёт упражнения: его время ещё
+  /// не записано, и вернувшийся на экран должен увидеть его в поле.
   ActiveTimer? _finished;
 
-  /// Длительность идущего или только что законченного отсчёта [owner].
+  /// Длительность идущего или ещё не записанного отсчёта [owner].
   Duration? exerciseTotal(String owner) {
     final t = state?.kind == TimerKind.exercise ? state : _finished;
     return t?.owner == owner ? t!.total : null;
@@ -103,6 +103,15 @@ class TimerController extends Notifier<ActiveTimer?> {
     if (t == null) return Duration.zero;
     final elapsed = t.total - t.remaining(_now());
     _expiry?.cancel();
+    if (t.kind == TimerKind.exercise) {
+      // «Стоп» могли нажать на экране другого упражнения.
+      _finished = ActiveTimer(
+          kind: t.kind,
+          owner: t.owner,
+          title: t.title,
+          total: elapsed,
+          endsAt: _now());
+    }
     state = null;
     _cancelSignal();
     return elapsed;

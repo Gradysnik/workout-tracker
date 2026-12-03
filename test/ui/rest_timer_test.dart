@@ -91,6 +91,18 @@ void main() {
     });
   }
 
+  testWidgets('отказ от открытой вручную дроп-части не перезапускает отдых', (t) async {
+    await enable();
+    await open(t, seatedRow);
+    await tapText(t, 'Готово — подход 1');
+    await t.pump(const Duration(seconds: 60));
+    await tapText(t, '+ часть дроп-сета');
+    await tapText(t, 'К подходу 2');
+    expect(find.text('Готово — подход 2'), findsOneWidget);
+    expect(find.descendant(of: panel, matching: find.text('3:00')), findsNothing);
+    expect(h.signal.calls.where((c) => c == 'schedule'), hasLength(1));
+  });
+
   testWidgets('без разрешения подход сохраняется, отсчёт идёт, есть предупреждение', (t) async {
     await enable();
     h.signal.permission = false;

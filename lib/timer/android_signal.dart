@@ -13,14 +13,15 @@ String channelIdFor(TimerSettings s) =>
     'timer_${s.sound ? s.tone.name : 'silent'}_'
     '${s.vibration ? 'vib' : 'novib'}';
 
-NotificationDetails _details(TimerSettings s) => NotificationDetails(
+/// Категория «будильник» намеренно не задана: с ней уведомление проходило бы
+/// сквозь «Не беспокоить».
+NotificationDetails detailsFor(TimerSettings s) => NotificationDetails(
       android: AndroidNotificationDetails(
         channelIdFor(s),
         'Таймер: ${s.sound ? s.tone.label : 'без звука'}'
             '${s.vibration ? ', вибрация' : ''}',
         importance: Importance.max,
         priority: Priority.max,
-        category: AndroidNotificationCategory.alarm,
         playSound: s.sound,
         sound: s.sound ? RawResourceAndroidNotificationSound(s.tone.file) : null,
         enableVibration: s.vibration,
@@ -58,14 +59,14 @@ class AndroidTimerSignal implements TimerSignal {
     // разрешения).
     if (!at.isAfter(DateTime.now())) {
       await _plugin.show(
-          id: _alarmId, title: title, notificationDetails: _details(s));
+          id: _alarmId, title: title, notificationDetails: detailsFor(s));
       return;
     }
     await _plugin.zonedSchedule(
       id: _alarmId,
       title: title,
       scheduledDate: tz.TZDateTime.from(at.toUtc(), tz.UTC),
-      notificationDetails: _details(s),
+      notificationDetails: detailsFor(s),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
     );
   }
@@ -83,6 +84,6 @@ class AndroidTimerSignal implements TimerSignal {
     await _plugin.show(
         id: _previewId,
         title: 'Проверка сигнала',
-        notificationDetails: _details(s));
+        notificationDetails: detailsFor(s));
   }
 }

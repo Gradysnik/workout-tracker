@@ -280,7 +280,9 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   /// Закрывает упражнение при любом числе подходов (или возвращает в работу)
   /// и после закрытия ведёт дальше по плану.
   Future<void> _setClosed(bool closed) async {
-    if (_isMine(ref.read(timerProvider))) ref.read(timerProvider.notifier).stop();
+    final timer = ref.read(timerProvider.notifier);
+    if (_isMine(ref.read(timerProvider))) timer.stop();
+    timer.forget(_timerOwner);
     await setFinished(ref.read(metaStoreProvider), dateOnly(widget.date),
         exerciseKey(_ex.name), closed);
     if (!mounted) return;
@@ -427,7 +429,8 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         today.fold<int>(0, (m, r) => r.setNo > m ? r.setNo : m);
     final nextSetNo = lastSetNo + 1;
 
-    final dropPart = _plannedPart(today, rows.last) ??
+    final planned = _plannedPart(today, rows.last);
+    final dropPart = planned ??
         (_manualDrop && lastSetNo > 0
             ? _lastPartNo(today, lastSetNo) + 1
             : null);
@@ -600,7 +603,10 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
           ),
           const SizedBox(height: 8),
           OutlinedButton(
-            onPressed: () => _skipDrop(lastSetNo),
+            // Отказ от части, открытой вручную, — не конец подхода: отдых,
+            // если он уже идёт, не перезапускается.
+            onPressed:
+                planned == null ? _resetForm : () => _skipDrop(lastSetNo),
             child: Text(lastSetNo >= _ex.sets
                 ? 'Без дроп-части'
                 : 'К подходу $nextSetNo'),

@@ -94,6 +94,25 @@ void main() {
     });
   }
 
+  testWidgets('«Стоп» с экрана другого упражнения сохраняет прошедшее время', (t) async {
+    await h.pump(t, const Scaffold(body: TodayScreen()));
+    await h.program.replace(const [plank, bench], const []);
+    await t.pumpAndSettle();
+    await tapOn(t, find.text('Планка'));
+    await tapOn(t, startButton);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await tapOn(t, find.text('Жим гантелей лёжа'));
+    await t.pump(const Duration(seconds: 25));
+    await tapOn(t, find.text('Стоп'));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await tapOn(t, find.text('Планка'));
+    final shown = int.parse(value(t, 'seconds'));
+    // Переходы между экранами тоже занимают доли секунды тестовых часов.
+    expect(shown, inInclusiveRange(25, 28));
+  });
+
   testWidgets('у силовых кнопки нет, при нуле она выключена', (t) async {
     await open(t, pulldown);
     expect(startButton, findsNothing);
