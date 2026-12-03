@@ -210,10 +210,16 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
       return n == 0 ? 'пропущено' : 'недоделано: $n из ${e.sets}';
     }
 
-    final shown = _planExpanded ? following : following.take(3).toList();
+    String details(ProgramExercise e) => [
+          if (flag(e) != null) flag(e)!,
+          targetText(e),
+        ].join(' · ');
+
+    final first = following.first;
+    final rest = (_planExpanded ? following : following.take(3)).skip(1);
     return Card(
       key: const Key('up-next'),
-      margin: const EdgeInsets.only(top: 12),
+      margin: const EdgeInsets.only(top: 4),
       color: theme.colorScheme.surfaceContainerHigh,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -224,14 +230,36 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               child: Text('Далее по плану', style: theme.textTheme.titleSmall),
             ),
-            for (final e in shown)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: FilledButton.tonalIcon(
+                key: const Key('next-exercise'),
+                style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(60),
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 10),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16))),
+                onPressed: () => _openExercise(first),
+                icon: const Icon(Icons.skip_next),
+                label: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(first.name, overflow: TextOverflow.ellipsis),
+                    Text(details(first),
+                        style: theme.textTheme.bodySmall,
+                        overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ),
+            for (final e in rest)
               ListTile(
                 dense: true,
                 title: Text(e.name),
-                subtitle: Text([
-                  if (flag(e) != null) flag(e)!,
-                  targetText(e),
-                ].join(' · ')),
+                subtitle: Text(details(e)),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _openExercise(e),
               ),
@@ -333,15 +361,30 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
                 : '${targetText(_ex)} · подход $nextSetNo из ${_ex.sets}',
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        if (rows.last.isNotEmpty)
-          Card(
-            margin: const EdgeInsets.only(top: 8),
-            color: theme.colorScheme.surfaceContainerHigh,
+        Card(
+          key: const Key('last-time'),
+          margin: const EdgeInsets.only(top: 8),
+          color: theme.colorScheme.surfaceContainerHigh,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => ProgressScreen(exerciseName: _ex.name))),
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: Text('Прошлый раз: ${formatSets(rows.last)}'),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(rows.last.isEmpty
+                        ? 'График прогресса'
+                        : 'Прошлый раз: ${formatSets(rows.last)}'),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(Icons.show_chart, color: theme.colorScheme.primary),
+                ],
+              ),
             ),
           ),
+        ),
         const SizedBox(height: 4),
         for (final setNo in bySet.keys.toList()..sort())
           Padding(
@@ -436,15 +479,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         if (editing == null && plan != null) ...[
           const SizedBox(height: 8),
           if (following.isNotEmpty)
-            FilledButton.tonalIcon(
-              key: const Key('next-exercise'),
-              style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52)),
-              onPressed: () => _openExercise(following.first),
-              icon: const Icon(Icons.skip_next),
-              label: Text('Следующее: ${following.first.name}',
-                  overflow: TextOverflow.ellipsis),
-            )
+            _upNext(theme, following, plan)
           else
             FilledButton.tonalIcon(
               key: const Key('finish-workout'),
@@ -454,15 +489,8 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               icon: const Icon(Icons.flag),
               label: const Text('Завершить тренировку'),
             ),
-          if (following.isNotEmpty) _upNext(theme, following, plan),
         ],
         const SizedBox(height: 8),
-        TextButton.icon(
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => ProgressScreen(exerciseName: _ex.name))),
-          icon: const Icon(Icons.show_chart),
-          label: const Text('График прогресса'),
-        ),
         if (editing == null &&
             mine != null &&
             (mine.closed || mine.setsDone < _ex.sets))

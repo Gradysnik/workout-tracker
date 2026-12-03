@@ -144,9 +144,25 @@ void main() {
     expect(await today(pulldown), hasLength(5));
   });
 
-  testWidgets('переход к графику прогресса', (t) async {
+  testWidgets('карточка «Прошлый раз» открывает график, нижней кнопки нет', (t) async {
     await open(t, pulldown);
-    await tapText(t, 'График прогресса');
+    expect(find.text('График прогресса'), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('last-time')),
+        matching: find.byIcon(Icons.show_chart)), findsOneWidget);
+    await t.tap(find.byKey(const Key('last-time')));
+    await t.pumpAndSettle();
+    expect(find.byType(ProgressScreen), findsOneWidget);
+  });
+
+  testWidgets('без истории карточка называется «График прогресса»', (t) async {
+    for (final r in await h.journal.historyOf(exerciseKey(pulldown.name))) {
+      await h.journal.delete(r.id);
+    }
+    await open(t, pulldown);
+    expect(find.descendant(of: find.byKey(const Key('last-time')),
+        matching: find.text('График прогресса')), findsOneWidget);
+    await t.tap(find.byKey(const Key('last-time')));
+    await t.pumpAndSettle();
     expect(find.byType(ProgressScreen), findsOneWidget);
   });
 
@@ -184,7 +200,14 @@ void main() {
     // Из тренировки A остальные: гребной тренажёр и тяга верхнего блока.
     expect(find.byKey(const Key('up-next')), findsOneWidget);
     expect(find.text('Далее по плану'), findsOneWidget);
-    expect(find.text('Следующее: Гребной тренажёр'), findsOneWidget);
+    // Кнопка — часть карточки, а первое упражнение в списке не повторяется.
+    expect(find.descendant(of: find.byKey(const Key('up-next')),
+        matching: find.byKey(const Key('next-exercise'))), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('next-exercise')),
+        matching: find.text('Гребной тренажёр')), findsOneWidget);
+    expect(find.text('Гребной тренажёр'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('up-next')),
+        matching: find.byType(ListTile)), findsOneWidget);
     await t.tap(find.byKey(const Key('next-exercise')));
     await t.pumpAndSettle();
     expect(find.text('Гребной тренажёр'), findsWidgets);
@@ -194,8 +217,8 @@ void main() {
   testWidgets('пропущенное и недоделанное упражнение идёт первым', (t) async {
     // Тяга верхнего блока — второе по плану; гребной тренажёр (первый) пропущен.
     await open(t, pulldown);
-    expect(find.text('Следующее: Гребной тренажёр'), findsOneWidget);
-    expect(find.textContaining('пропущено'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('next-exercise')),
+        matching: find.textContaining('пропущено')), findsOneWidget);
     // Недоделанное упражнение тоже возвращается в список.
     await h.journal.upsert(JournalRow(
         id: 'p1', date: nov(17), workout: wA, exercise: pulldown.name,
@@ -228,6 +251,13 @@ void main() {
     expect(find.byKey(const Key('summary-title')), findsOneWidget);
     expect(find.text('Тренировка окончена, ты красавчик! 💪'), findsOneWidget);
     expect(find.text('Гребной тренажёр'), findsOneWidget);
+  });
+
+  testWidgets('когда невыполненных нет — только кнопка завершения тренировки', (t) async {
+    await h.program.replace(const [pulldown], const []);
+    await open(t, pulldown);
+    expect(find.byKey(const Key('finish-workout')), findsOneWidget);
+    expect(find.byKey(const Key('up-next')), findsNothing);
   });
 
   Future<void> tapFinish(WidgetTester t) async {
