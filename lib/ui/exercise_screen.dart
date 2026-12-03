@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../domain/drop_set.dart';
 import '../domain/exercise_key.dart';
 import '../domain/finished.dart';
 import '../domain/models.dart';
@@ -56,8 +57,14 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   final _note = TextEditingController();
   double _weight = 0, _reps = 0, _seconds = 0, _minutes = 0, _kcal = 0;
 
-  /// Номер подхода, для которого заполнены поля; null — нужно заполнить.
-  int? _draftFor;
+  /// Подход и часть, для которых заполнены поля; null — нужно заполнить.
+  (int, int)? _draftFor;
+
+  /// Форма дроп-части открыта кнопкой «+ часть дроп-сета».
+  var _manualDrop = false;
+
+  /// Подход, у которого от запланированной дроп-части отказались.
+  int? _skippedDrop;
 
   /// Редактируемая запись или null, если вводится новый подход.
   JournalRow? _editing;
@@ -106,19 +113,15 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   var _saving = false;
   Timer? _cooldown;
 
-  Future<void> _save(JournalRow Function(List<JournalRow> today) build) async {
-    if (_saving) return;
+  /// Возвращает false, если касание проигнорировано.
+  Future<bool> _save(JournalRow Function(List<JournalRow> today) build) async {
+    if (_saving) return false;
     _saving = true;
     try {
       final journal = ref.read(journalStoreProvider);
       // Номер подхода считается по свежим данным, а не по тому, что успел
       // нарисовать экран.
-      final key = exerciseKey(_ex.name);
-      final today = [
-        for (final r in await journal.rowsOn(dateOnly(widget.date)))
-          if (exerciseKey(r.exercise) == key) r
-      ];
-      await journal.upsert(build(today));
+      await journal.upsert(build(await _freshToday()));
       ref.read(syncRunnerProvider).schedule();
     } catch (_) {
       _saving = false;
@@ -126,21 +129,72 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     }
     _cooldown = Timer(
         const Duration(milliseconds: 500), () => _saving = false);
-    if (!mounted) return;
-    setState(() {
-      _editing = null;
-      _draftFor = null;
-      _note.clear();
-    });
+    if (mounted) _resetForm();
+    return true;
+  }
+
+  void _resetForm() => setState(() {
+        _editing = null;
+        _draftFor = null;
+        _manualDrop = false;
+        _note.clear();
+      });
+
+  Future<List<JournalRow>> _freshToday() async {
+    final key = exerciseKey(_ex.name);
+    return [
+      for (final r in await ref
+          .read(journalStoreProvider)
+          .rowsOn(dateOnly(widget.date)))
+        if (exerciseKey(r.exercise) == key) r
+    ];
+  }
+
+  static int _lastPartNo(List<JournalRow> rows, int setNo) => rows.fold<int>(
+      0, (m, r) => r.setNo == setNo && r.partNo > m ? r.partNo : m);
+
+  /// Номер дроп-части, которую прошлая тренировка велит сделать следом.
+  int? _plannedPart(List<JournalRow> today, List<JournalRow> last) {
+    final setNo = _lastSetNo(today);
+    if (!_ex.dropSet || setNo == 0 || setNo == _skippedDrop) return null;
+    final part = _lastPartNo(today, setNo) + 1;
+    return hasPlannedPart(last, setNo, part) ? part : null;
   }
 
   static int _lastSetNo(List<JournalRow> rows) =>
       rows.fold<int>(0, (m, r) => r.setNo > m ? r.setNo : m);
 
   Future<void> _saveNewSet() async {
-    await _save((today) => _row(const Uuid().v4(), _lastSetNo(today) + 1, 1));
+    if (await _save((today) =>
+        _row(const Uuid().v4(), _lastSetNo(today) + 1, 1))) {
+      await _afterSet();
+    }
+  }
+
+  Future<void> _saveDropPart() async {
+    if (await _save((today) {
+      final setNo = _lastSetNo(today);
+      return _row(const Uuid().v4(), setNo, _lastPartNo(today, setNo) + 1);
+    })) {
+      await _afterSet();
+    }
+  }
+
+  Future<void> _skipDrop(int setNo) async {
+    _skippedDrop = setNo;
+    _resetForm();
+    await _afterSet();
+  }
+
+  /// Подход закончен целиком (все запланированные части записаны или
+  /// пропущены). Если это конец тренировки — показываем итог.
+  Future<void> _afterSet() async {
     if (!mounted) return;
-    // Последний подход последнего упражнения — показываем итог тренировки.
+    final today = await _freshToday();
+    final last = await ref.read(journalStoreProvider).lastSessionOf(
+        exerciseKey(_ex.name),
+        before: dateOnly(widget.date));
+    if (!mounted || _plannedPart(today, last) != null) return;
     final plan = await _freshPlan();
     if (!mounted) return;
     final mine = plan.where(
@@ -279,21 +333,10 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     );
   }
 
-  Future<void> _saveDropPart() => _save((today) {
-        final setNo = _lastSetNo(today);
-        final parts = today.where((r) => r.setNo == setNo).length;
-        return _row(const Uuid().v4(), setNo, parts + 1);
-      });
-
   Future<void> _delete(JournalRow row) async {
     await ref.read(journalStoreProvider).delete(row.id);
     ref.read(syncRunnerProvider).schedule();
-    if (!mounted) return;
-    setState(() {
-      _editing = null;
-      _draftFor = null;
-      _note.clear();
-    });
+    if (mounted) _resetForm();
   }
 
   void _startEdit(JournalRow row) => setState(() {
@@ -328,12 +371,28 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         today.fold<int>(0, (m, r) => r.setNo > m ? r.setNo : m);
     final nextSetNo = lastSetNo + 1;
 
-    if (_editing == null && _draftFor != nextSetNo) {
-      final d = prefillSet(
-          exercise: _ex, setNo: nextSetNo, today: today, lastSession: rows.last);
+    final dropPart = _plannedPart(today, rows.last) ??
+        (_manualDrop && lastSetNo > 0
+            ? _lastPartNo(today, lastSetNo) + 1
+            : null);
+    final target = dropPart == null ? (nextSetNo, 1) : (lastSetNo, dropPart);
+
+    if (_editing == null && _draftFor != target) {
+      final d = dropPart == null
+          ? prefillSet(
+              exercise: _ex,
+              setNo: nextSetNo,
+              today: today,
+              lastSession: rows.last)
+          : prefillDropPart(
+              setNo: lastSetNo,
+              partNo: dropPart,
+              today: today,
+              lastSession: rows.last,
+              weightStep: _ex.weightStep);
       _fill(weight: d.weight, reps: d.reps, seconds: d.seconds,
           minutes: d.minutes, kcal: d.kcal);
-      _draftFor = nextSetNo;
+      _draftFor = target;
     }
 
     final bySet = <int, List<JournalRow>>{};
@@ -358,7 +417,9 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
         Text(
             single
                 ? targetText(_ex)
-                : '${targetText(_ex)} · подход $nextSetNo из ${_ex.sets}',
+                : dropPart == null
+                    ? '${targetText(_ex)} · подход $nextSetNo из ${_ex.sets}'
+                    : '${targetText(_ex)} · подход $lastSetNo из ${_ex.sets} · дроп-часть $dropPart',
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         Card(
@@ -443,11 +504,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => setState(() {
-                    _editing = null;
-                    _draftFor = null;
-                    _note.clear();
-                  }),
+                  onPressed: _resetForm,
                   child: const Text('Отмена'),
                 ),
               ),
@@ -462,6 +519,19 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               ),
             ],
           ),
+        ] else if (dropPart != null) ...[
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+            onPressed: _saveDropPart,
+            child: Text('Готово — дроп-часть $dropPart'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: () => _skipDrop(lastSetNo),
+            child: Text(lastSetNo >= _ex.sets
+                ? 'Без дроп-части'
+                : 'К подходу $nextSetNo'),
+          ),
         ] else ...[
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
@@ -471,7 +541,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
           if (_ex.dropSet && lastSetNo > 0) ...[
             const SizedBox(height: 8),
             OutlinedButton(
-              onPressed: _saveDropPart,
+              onPressed: () => setState(() => _manualDrop = true),
               child: const Text('+ часть дроп-сета'),
             ),
           ],
