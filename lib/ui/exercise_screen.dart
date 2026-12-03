@@ -299,6 +299,8 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   void _runRest(RestSettings settings) {
     ref.read(timerProvider.notifier).start(TimerKind.rest,
         owner: _timerOwner, total: Duration(seconds: settings.seconds));
+    // Отдых вместо отдыха — тоже новый запуск.
+    setState(() => _expanded = true);
     _askPermission();
   }
 

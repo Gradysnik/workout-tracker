@@ -16,6 +16,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Кнопки громкости в приложении меняют громкость сигнала.
+        volumeControlStream = AudioManager.STREAM_MUSIC
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "workout_tracker/timer")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -35,7 +37,8 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    /** Поток уведомлений: беззвучный режим телефона действует и на таймер. */
+    /** Громкость мультимедиа: беззвучный режим сигнал не глушит, в наушниках он
+     *  звучит только в них. */
     private fun playTone(tone: String) {
         // Прямые ссылки на R.raw не дают сжатию ресурсов выбросить мелодии.
         val id = when (tone) {
@@ -46,7 +49,7 @@ class MainActivity : FlutterActivity() {
         }
         player?.release()
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         val session = getSystemService(AudioManager::class.java).generateAudioSessionId()

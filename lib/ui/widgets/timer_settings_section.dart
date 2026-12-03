@@ -47,8 +47,8 @@ class TimerSettingsSection extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.notifications_active_outlined),
           title: const Text('Проверить сигнал'),
-          subtitle: const Text(
-              'С погашенным экраном вместо этого придёт уведомление'),
+          subtitle: const Text('Громкость — как у музыки. С погашенным экраном '
+              'вместо этого придёт уведомление'),
           onTap: () async {
             try {
               await signal.play(s);

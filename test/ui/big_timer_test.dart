@@ -78,6 +78,14 @@ void main() {
     expect(inBig('Планка · дальше подход 2'), findsOneWidget);
   });
 
+  testWidgets('повторный запуск отдыха снова разворачивает таймер', (t) async {
+    await h.pump(t, ExerciseScreen(exercise: pulldown, date: nov(17)));
+    await tapOn(t, find.byKey(const Key('rest-start')));
+    await tapOn(t, find.byKey(const Key('timer-minimize')));
+    await tapOn(t, find.byKey(const Key('rest-start')));
+    expect(big, findsOneWidget);
+  });
+
   testWidgets('идущий таймер на другом упражнении показан панелью', (t) async {
     await h.pump(t, ExerciseScreen(exercise: pulldown, date: nov(17)));
     await tapOn(t, find.text('Готово — подход 1'));
