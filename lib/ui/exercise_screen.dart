@@ -10,9 +10,12 @@ import '../domain/finished.dart';
 import '../domain/models.dart';
 import '../domain/prefill.dart';
 import '../providers.dart';
+import '../timer/timed_set.dart';
 import '../timer/timer_controller.dart';
+import '../timer/timer_settings.dart';
 import 'format.dart';
 import 'progress_screen.dart';
+import 'settings_screen.dart';
 import 'summary_screen.dart';
 import 'today_screen.dart' show doneColor;
 import 'widgets/stepper_field.dart';
@@ -74,6 +77,14 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   var _planExpanded = false;
 
   ProgramExercise get _ex => widget.exercise;
+
+  @override
+  void initState() {
+    super.initState();
+    // Заметка, набранная во время ещё идущего отсчёта.
+    final running = ref.read(timerProvider);
+    if (running?.owner == _timerOwner) _note.text = running?.job?.note ?? '';
+  }
 
   @override
   void dispose() {
@@ -186,12 +197,44 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     if (mine && _editing == null) setState(() => _fillElapsed(elapsed));
   }
 
-  Future<void> _startExerciseTimer() => warnWithoutSignal(
-      ScaffoldMessenger.of(context),
-      ref.read(timerProvider.notifier).start(TimerKind.exercise,
-          owner: _timerOwner,
-          total: _fieldDuration,
-          title: 'Время вышло: ${_ex.name}'));
+  void _startExerciseTimer() {
+    _runExerciseTimer();
+    _askPermission();
+  }
+
+  void _runExerciseTimer() {
+    ref.read(timerProvider.notifier).start(TimerKind.exercise,
+        owner: _timerOwner,
+        total: _fieldDuration,
+        job: TimedSet(
+            exercise: _ex,
+            date: widget.date,
+            kcal: _kcal.round(),
+            note: _note.text));
+  }
+
+  /// Отсчёт записал подход сам: форма переходит к следующему.
+  void _onAutoRecord(AutoRecord? record) {
+    if (record == null || record.owner != _timerOwner) return;
+    if (_editing == null) _resetForm();
+    if (record.openSummary && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      _openSummary(replace: false);
+    }
+  }
+
+  /// Отдых после отсчитанного подхода кончился: начинается следующий, если
+  /// экран открыт и подходы ещё остались.
+  Future<void> _onRestOver(RestOver? event) async {
+    if (event == null || event.owner != _timerOwner) return;
+    final plan = await _freshPlan();
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    final key = exerciseKey(_ex.name);
+    if (plan.any((s) => exerciseKey(s.exercise.name) == key && s.done)) return;
+    if (_editing != null || _fieldDuration <= Duration.zero) return;
+    // Пока читали план, пользователь мог запустить отсчёт сам.
+    if (ref.read(timerProvider) != null) return;
+    _runExerciseTimer();
+  }
 
   Duration get _fieldDuration => Duration(
       seconds: _ex.type == ExerciseType.timed
@@ -250,12 +293,56 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   Future<void> _startRest() async {
     final settings = await ref.read(timerSettingsProvider.future);
     if (!mounted || !settings.restEnabled) return;
-    await warnWithoutSignal(
-        ScaffoldMessenger.of(context),
-        ref.read(timerProvider.notifier).start(TimerKind.rest,
-            owner: _timerOwner,
-            total: Duration(seconds: settings.restSeconds),
-            title: 'Отдых окончен'));
+    _runRest(settings);
+  }
+
+  void _runRest(TimerSettings settings) {
+    ref.read(timerProvider.notifier).start(TimerKind.rest,
+        owner: _timerOwner, total: Duration(seconds: settings.restSeconds));
+    _askPermission();
+  }
+
+  void _askPermission() => warnWithoutSignal(ScaffoldMessenger.of(context),
+      ref.read(timerProvider.notifier).askPermission());
+
+  /// Таймер отдыха прямо под кнопкой подхода: ручной запуск и автозапуск.
+  Widget _restControls(ThemeData theme) {
+    final settings = ref.watch(timerSettingsProvider).value;
+    if (settings == null) return const SizedBox.shrink();
+    return Row(
+      children: [
+        Expanded(
+          child: TextButton.icon(
+            style: TextButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                foregroundColor: theme.colorScheme.onSurface),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const SettingsScreen())),
+            icon: const Icon(Icons.timer_outlined),
+            label: Text(
+                'Отдых ${formatClock(Duration(seconds: settings.restSeconds))}'),
+          ),
+        ),
+        IconButton.filledTonal(
+          key: const Key('rest-start'),
+          tooltip: 'Запустить отдых',
+          onPressed: () => _runRest(settings),
+          icon: const Icon(Icons.play_arrow),
+        ),
+        const SizedBox(width: 12),
+        Text('авто', style: theme.textTheme.bodySmall),
+        Switch(
+          key: const Key('rest-auto'),
+          value: settings.restEnabled,
+          onChanged: (v) {
+            ref
+                .read(timerSettingsProvider.notifier)
+                .set(settings.copyWith(restEnabled: v));
+            if (v) _askPermission();
+          },
+        ),
+      ],
+    );
   }
 
   Future<List<ExerciseStatus>> _freshPlan() async => loadExercises(
@@ -405,6 +492,8 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(autoRecordProvider, (_, record) => _onAutoRecord(record));
+    ref.listen(restOverProvider, (_, event) => _onRestOver(event));
     final rows = ref.watch(_rowsProvider(
         (key: exerciseKey(_ex.name), date: dateOnly(widget.date))));
     return Scaffold(
@@ -454,6 +543,10 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
       final timed =
           ref.read(timerProvider.notifier).exerciseTotal(_timerOwner);
       if (timed != null) _fillElapsed(timed);
+      final job = ref.read(timerProvider)?.job;
+      if (job != null && _isMine(ref.read(timerProvider))) {
+        _kcal = job.kcal.toDouble();
+      }
       _draftFor = target;
     }
 
@@ -560,13 +653,8 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               label: const Text('Старт'),
             ),
           ),
-        TextField(
-          key: const Key('note'),
-          controller: _note,
-          decoration: const InputDecoration(
-              labelText: 'Заметка', isDense: true, border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 12),
+        if (editing == null) _restControls(theme),
+        const SizedBox(height: 8),
         if (editing != null) ...[
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
@@ -651,6 +739,15 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
             child: Text(
                 mine.closed ? 'Вернуть в работу' : 'Закончить упражнение'),
           ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('note'),
+          controller: _note,
+          onChanged: (v) =>
+              ref.read(timerProvider.notifier).updateJob(_timerOwner, note: v),
+          decoration: const InputDecoration(
+              labelText: 'Заметка', isDense: true, border: OutlineInputBorder()),
+        ),
       ],
     );
   }
@@ -693,7 +790,12 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
                 step: 1,
                 integer: true,
                 label: 'ккал',
-                onChanged: (v) => setState(() => _kcal = v)),
+                onChanged: (v) {
+                  setState(() => _kcal = v);
+                  ref
+                      .read(timerProvider.notifier)
+                      .updateJob(_timerOwner, kcal: v.round());
+                }),
           ],
       };
 }

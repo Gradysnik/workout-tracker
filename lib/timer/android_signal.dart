@@ -1,10 +1,15 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import 'timer_settings.dart';
 import 'timer_signal.dart';
 
-const _alarmId = 1, _previewId = 2;
+/// Канал к MainActivity: звук, вибрация и экран в открытом приложении.
+const timerChannel = MethodChannel('workout_tracker/timer');
+
+/// Уведомлений не больше двух: конец упражнения и конец отдыха после него.
+const _alertIds = [1, 2];
 const _icon = 'ic_stat_timer';
 
 /// Каналы Android после создания не меняются, поэтому у каждого сочетания
@@ -29,7 +34,6 @@ NotificationDetails detailsFor(TimerSettings s) => NotificationDetails(
       ),
     );
 
-/// Сигнал системным уведомлением: звучит и при погашенном экране.
 class AndroidTimerSignal implements TimerSignal {
   final _plugin = FlutterLocalNotificationsPlugin();
   Future<void>? _ready;
@@ -43,47 +47,48 @@ class AndroidTimerSignal implements TimerSignal {
         throw e;
       });
 
+  AndroidFlutterLocalNotificationsPlugin? get _android =>
+      _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+
+  @override
+  Future<void> play(TimerSettings s) => timerChannel.invokeMethod(
+      'play', {'tone': s.sound ? s.tone.file : null, 'vibration': s.vibration});
+
+  @override
+  Future<void> keepScreenOn(bool on) =>
+      timerChannel.invokeMethod('keepScreenOn', {'on': on});
+
   @override
   Future<bool> requestPermission() async {
     await _init();
-    final android = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    return await android?.requestNotificationsPermission() ?? false;
+    return await _android?.requestNotificationsPermission() ?? false;
   }
 
   @override
-  Future<void> schedule(DateTime at, String title, TimerSettings s) async {
+  Future<bool> schedule(List<TimerAlert> alerts, TimerSettings s) async {
     await _init();
-    await _plugin.cancel(id: _alarmId);
-    // Плагин не принимает прошедшее время (например, долго отвечали на запрос
-    // разрешения).
-    if (!at.isAfter(DateTime.now())) {
-      await _plugin.show(
-          id: _alarmId, title: title, notificationDetails: detailsFor(s));
-      return;
+    if (!(await _android?.areNotificationsEnabled() ?? false)) return false;
+    await cancelScheduled();
+    for (final (i, alert) in alerts.take(_alertIds.length).indexed) {
+      // Плагин не принимает прошедшее время.
+      if (!alert.at.isAfter(DateTime.now())) continue;
+      await _plugin.zonedSchedule(
+        id: _alertIds[i],
+        title: alert.title,
+        scheduledDate: tz.TZDateTime.from(alert.at.toUtc(), tz.UTC),
+        notificationDetails: detailsFor(s),
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      );
     }
-    await _plugin.zonedSchedule(
-      id: _alarmId,
-      title: title,
-      scheduledDate: tz.TZDateTime.from(at.toUtc(), tz.UTC),
-      notificationDetails: detailsFor(s),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-    );
+    return true;
   }
 
   @override
-  Future<void> cancel() async {
+  Future<void> cancelScheduled() async {
     await _init();
-    await _plugin.cancel(id: _alarmId);
-  }
-
-  @override
-  Future<void> preview(TimerSettings s) async {
-    await _init();
-    await _plugin.cancel(id: _previewId);
-    await _plugin.show(
-        id: _previewId,
-        title: 'Проверка сигнала',
-        notificationDetails: detailsFor(s));
+    for (final id in _alertIds) {
+      await _plugin.cancel(id: id);
+    }
   }
 }

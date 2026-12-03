@@ -2,30 +2,42 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'timer_settings.dart';
 
-/// Сигнал об окончании таймера, который сработает и без открытого приложения.
-abstract class TimerSignal {
-  /// false — сигнала в фоне не будет.
-  Future<bool> requestPermission();
-
-  /// Заменяет ранее запланированный сигнал.
-  Future<void> schedule(DateTime at, String title, TimerSettings s);
-  Future<void> cancel();
-
-  /// Подаёт сигнал сразу — для проверки в настройках.
-  Future<void> preview(TimerSettings s);
+/// Уведомление на случай, если к этому моменту приложения не будет на экране.
+class TimerAlert {
+  const TimerAlert(this.at, this.title);
+  final DateTime at;
+  final String title;
 }
 
-/// Платформы без фонового сигнала (веб-демо).
+/// Сигнал таймера. Пока приложение на экране — звук, вибрация и негаснущий
+/// экран; когда экран погашен или приложение свёрнуто — системные уведомления.
+abstract class TimerSignal {
+  Future<void> play(TimerSettings s);
+  Future<void> keepScreenOn(bool on);
+
+  /// false — уведомлений не будет.
+  Future<bool> requestPermission();
+
+  /// Заменяет запланированные уведомления. false — показать их нельзя.
+  Future<bool> schedule(List<TimerAlert> alerts, TimerSettings s);
+
+  /// Отменяет запланированные и убирает уже показанные.
+  Future<void> cancelScheduled();
+}
+
+/// Платформы без сигнала (веб-демо).
 class NoopTimerSignal implements TimerSignal {
   const NoopTimerSignal();
   @override
-  Future<bool> requestPermission() async => false;
+  Future<void> play(TimerSettings s) async {}
   @override
-  Future<void> schedule(DateTime at, String title, TimerSettings s) async {}
+  Future<void> keepScreenOn(bool on) async {}
   @override
-  Future<void> cancel() async {}
+  Future<bool> requestPermission() async => true;
   @override
-  Future<void> preview(TimerSettings s) async {}
+  Future<bool> schedule(List<TimerAlert> alerts, TimerSettings s) async => false;
+  @override
+  Future<void> cancelScheduled() async {}
 }
 
 final timerSignalProvider =

@@ -25,7 +25,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-  final signal =
+  final TimerSignal signal =
       android ? AndroidTimerSignal() : const NoopTimerSignal();
 
   if (demoMode) {

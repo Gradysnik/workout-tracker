@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:workout_tracker/data/memory_stores.dart';
@@ -22,60 +23,152 @@ void main() {
   }
 
   TimerController timer() => c.read(timerProvider.notifier);
-  Future<bool> start(int seconds) => timer().start(TimerKind.rest,
-      owner: 'x', total: Duration(seconds: seconds), title: 'Отдых окончен');
+  void start(int seconds) => timer()
+      .start(TimerKind.rest, owner: 'x', total: Duration(seconds: seconds));
+
+  testWidgets('по окончании — один сигнал, экран отпускается', (t) async {
+    setUpContainer(t);
+    start(10);
+    await t.pump();
+    expect(signal.screenOn, isTrue);
+    await t.pump(const Duration(seconds: 11));
+    await t.pump();
+    expect(c.read(timerProvider), isNull);
+    expect(signal.plays, ['play beep vib']);
+    expect(signal.screenOn, isFalse);
+    c.dispose();
+  });
 
   testWidgets('новый таймер заменяет прежний, +30 с переносит сигнал', (t) async {
     setUpContainer(t);
-    final begin = t.binding.clock.now();
-    expect(await start(60), isTrue);
-    expect(signal.scheduledAt, begin.add(const Duration(seconds: 60)));
-    await start(90);
-    expect(signal.calls.where((x) => x == 'cancel'), hasLength(1));
-    await timer().extend(const Duration(seconds: 30));
-    expect(signal.scheduledAt, begin.add(const Duration(seconds: 120)));
+    start(60);
+    start(90);
+    timer().extend(const Duration(seconds: 30));
     expect(c.read(timerProvider)!.total, const Duration(seconds: 120));
-    timer().stop();
+    await t.pump(const Duration(seconds: 119));
+    expect(signal.plays, isEmpty);
+    await t.pump(const Duration(seconds: 2));
+    await t.pump();
+    expect(signal.plays, hasLength(1));
     c.dispose();
   });
 
-  testWidgets('стоп возвращает прошедшее время и отменяет сигнал', (t) async {
+  testWidgets('стоп возвращает прошедшее время и не сигналит', (t) async {
     setUpContainer(t);
-    await start(60);
+    start(60);
     await t.pump(const Duration(seconds: 25));
     expect(timer().stop(), const Duration(seconds: 25));
-    await t.pump();
+    await t.pump(const Duration(minutes: 2));
     expect(c.read(timerProvider), isNull);
-    expect(signal.calls.last, 'cancel');
+    expect(signal.plays, isEmpty);
+    expect(signal.screenOn, isFalse);
     c.dispose();
   });
 
-  testWidgets('по окончании состояние пустеет, сигнал не отменяется', (t) async {
+  testWidgets('давно прошедший отсчёт после сна приложения не сигналит', (t) async {
     setUpContainer(t);
-    await start(10);
+    var late = Duration.zero;
+    final other = ProviderContainer(overrides: [
+      metaStoreProvider.overrideWithValue(MemoryMetaStore()),
+      timerSignalProvider.overrideWithValue(signal),
+      timerClockProvider.overrideWithValue(() => t.binding.clock.now().add(late)),
+    ]);
+    other.read(timerProvider.notifier)
+        .start(TimerKind.rest, owner: 'x', total: const Duration(seconds: 10));
+    late = const Duration(minutes: 5);
     await t.pump(const Duration(seconds: 11));
-    expect(c.read(timerProvider), isNull);
-    expect(signal.calls, isNot(contains('cancel')));
+    await t.pump();
+    expect(signal.plays, isEmpty);
+    other.dispose();
     c.dispose();
   });
 
   testWidgets('сломанный сигнал не мешает отсчёту', (t) async {
     setUpContainer(t);
     signal.broken = true;
-    expect(await start(10), isFalse);
+    start(10);
     expect(c.read(timerProvider), isNotNull);
-    timer().stop();
+    await t.pump(const Duration(seconds: 11));
     await t.pump();
+    expect(c.read(timerProvider), isNull);
     c.dispose();
   });
 
-  testWidgets('стоп во время запроса разрешения не оставляет сигнала', (t) async {
-    setUpContainer(t);
-    final pending = start(60);
-    timer().stop();
-    await pending;
+  Future<void> lifecycle(WidgetTester t, List<AppLifecycleState> states) async {
+    for (final s in states) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
     await t.pump();
-    expect(signal.scheduledAt, isNull);
+  }
+
+  Future<void> hide(WidgetTester t) => lifecycle(t,
+      [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]);
+  Future<void> show(WidgetTester t) => lifecycle(t,
+      [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
+
+  testWidgets('на экране уведомлений нет, при погашенном — на момент окончания', (t) async {
+    setUpContainer(t);
+    final begin = t.binding.clock.now();
+    start(60);
+    await t.pump();
+    expect(signal.alerts, isEmpty);
+    await hide(t);
+    expect(signal.alerts.map((a) => (a.at, a.title)),
+        [(begin.add(const Duration(seconds: 60)), 'Отдых окончен')]);
+    await show(t);
+    expect(signal.alerts, isEmpty);
+    await t.pump(const Duration(seconds: 61));
+    await t.pump();
+    expect(signal.plays, hasLength(1));
+    c.dispose();
+  });
+
+  testWidgets('прозвучавшее уведомление не повторяется звуком в приложении', (t) async {
+    setUpContainer(t);
+    start(10);
+    await hide(t);
+    await t.pump(const Duration(seconds: 12));
+    await show(t);
+    expect(c.read(timerProvider), isNull);
+    expect(signal.plays, isEmpty);
+    c.dispose();
+  });
+
+  testWidgets('без разрешения в фоне остаётся звук приложения', (t) async {
+    setUpContainer(t);
+    signal.permission = false;
+    start(10);
+    await hide(t);
+    await t.pump(const Duration(seconds: 11));
+    await t.pump();
+    expect(signal.plays, hasLength(1));
+    await show(t);
+    c.dispose();
+  });
+
+  testWidgets('шторка уведомлений и пауза ничего не планируют', (t) async {
+    setUpContainer(t);
+    start(60);
+    await lifecycle(t, [AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    expect(signal.alerts, isEmpty);
+    timer().pause();
+    await hide(t);
+    expect(signal.alerts, isEmpty);
+    await show(t);
+    timer().stop();
+    c.dispose();
+  });
+
+  testWidgets('быстрый возврат не оставляет запланированного уведомления', (t) async {
+    setUpContainer(t);
+    start(60);
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden,
+        AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
+    await t.pump();
+    expect(signal.alerts, isEmpty);
+    timer().stop();
     c.dispose();
   });
 

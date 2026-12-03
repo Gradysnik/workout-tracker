@@ -33,10 +33,9 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets('таймер отдыха: включение, длительность и разрешение', (t) async {
+  testWidgets('таймер отдыха: включение и длительность', (t) async {
     await h.pump(t, const SettingsScreen());
     await press(t, find.text('Таймер отдыха'));
-    expect(h.signal.calls, ['permission']);
     await reveal(t, find.text('3:00'));
     await press(t, find.byKey(const Key('rest-plus')));
     expect(find.text('3:15'), findsOneWidget);
@@ -53,16 +52,9 @@ void main() {
     await press(t, find.text('Проверить сигнал'));
     final saved = await TimerSettings.load(h.meta);
     expect((saved.sound, saved.vibration, saved.tone), (true, false, AlertTone.bell));
-    expect(h.signal.calls.last, 'preview bell');
+    expect(h.signal.plays.last, 'play bell');
     await press(t, find.text('Звук'));
     expect((await TimerSettings.load(h.meta)).sound, isFalse);
-  });
-
-  testWidgets('без разрешения — предупреждение о фоновом сигнале', (t) async {
-    h.signal.permission = false;
-    await h.pump(t, const SettingsScreen());
-    await press(t, find.text('Таймер отдыха'));
-    expect(find.text('Сигнала в фоне не будет'), findsOneWidget);
   });
 
   testWidgets('без синхронизации — пометка демо-режима', (t) async {

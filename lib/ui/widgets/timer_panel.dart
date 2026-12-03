@@ -8,16 +8,16 @@ import '../format.dart';
 
 const noSignalMessage = 'Сигнала в фоне не будет';
 
-/// Предупреждает, если запуск таймера [started] остался без фонового сигнала.
+/// Предупреждает, если уведомления в фоне не разрешены.
 Future<void> warnWithoutSignal(
-    ScaffoldMessengerState messenger, Future<bool> started) async {
-  if (await started || !messenger.mounted) return;
+    ScaffoldMessengerState messenger, Future<bool> permitted) async {
+  if (await permitted || !messenger.mounted) return;
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(const SnackBar(content: Text(noSignalMessage)));
 }
 
-/// Идущий таймер: остаток, «+30 с» и «Стоп». Без таймера не занимает места.
+/// Идущий таймер: остаток, пауза, «+30 с» и «Стоп». Без таймера не занимает места.
 class TimerPanel extends ConsumerStatefulWidget {
   const TimerPanel({super.key, this.onStop});
 
@@ -67,10 +67,16 @@ class _TimerPanelState extends ConsumerState<TimerPanel> {
                 child: Text(formatClock(left),
                     style: theme.textTheme.headlineSmall),
               ),
+              IconButton(
+                key: const Key('timer-pause'),
+                tooltip: timer.paused == null ? 'Пауза' : 'Дальше',
+                onPressed:
+                    timer.paused == null ? controller.pause : controller.resume,
+                icon: Icon(
+                    timer.paused == null ? Icons.pause : Icons.play_arrow),
+              ),
               TextButton(
-                onPressed: () => warnWithoutSignal(
-                    ScaffoldMessenger.of(context),
-                    controller.extend(const Duration(seconds: 30))),
+                onPressed: () => controller.extend(const Duration(seconds: 30)),
                 child: const Text('+30 с'),
               ),
               TextButton(
