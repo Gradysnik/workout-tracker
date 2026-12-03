@@ -166,7 +166,42 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   static int _lastSetNo(List<JournalRow> rows) =>
       rows.fold<int>(0, (m, r) => r.setNo > m ? r.setNo : m);
 
+  /// Идёт ли отсчёт этого упражнения.
+  bool _isMine(ActiveTimer? t) =>
+      t != null && t.kind == TimerKind.exercise && t.owner == _timerOwner;
+
+  void _fillElapsed(Duration d) {
+    if (_ex.type == ExerciseType.timed) {
+      _seconds = d.inSeconds.toDouble();
+    } else {
+      _minutes = (d.inSeconds / 6).round() / 10;
+    }
+  }
+
+  /// «Стоп» на панели: у своего отсчёта прошедшее время уходит в поле.
+  void _stopTimer() {
+    final controller = ref.read(timerProvider.notifier);
+    final mine = _isMine(ref.read(timerProvider));
+    final elapsed = controller.stop();
+    if (mine && _editing == null) setState(() => _fillElapsed(elapsed));
+  }
+
+  Future<void> _startExerciseTimer() => warnWithoutSignal(
+      ScaffoldMessenger.of(context),
+      ref.read(timerProvider.notifier).start(TimerKind.exercise,
+          owner: _timerOwner,
+          total: _fieldDuration,
+          title: 'Время вышло: ${_ex.name}'));
+
+  Duration get _fieldDuration => Duration(
+      seconds: _ex.type == ExerciseType.timed
+          ? _seconds.round()
+          : (_minutes * 60).round());
+
   Future<void> _saveNewSet() async {
+    if (_saving) return;
+    if (_isMine(ref.read(timerProvider))) _stopTimer();
+    ref.read(timerProvider.notifier).forget(_timerOwner);
     if (await _save((today) =>
         _row(const Uuid().v4(), _lastSetNo(today) + 1, 1))) {
       await _afterSet();
@@ -245,6 +280,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   /// Закрывает упражнение при любом числе подходов (или возвращает в работу)
   /// и после закрытия ведёт дальше по плану.
   Future<void> _setClosed(bool closed) async {
+    if (_isMine(ref.read(timerProvider))) ref.read(timerProvider.notifier).stop();
     await setFinished(ref.read(metaStoreProvider), dateOnly(widget.date),
         exerciseKey(_ex.name), closed);
     if (!mounted) return;
@@ -372,7 +408,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     return Scaffold(
       // Название в теле экрана: длинные названия не помещаются в заголовок.
       appBar: AppBar(title: Text(_ex.workout)),
-      bottomNavigationBar: const TimerPanel(),
+      bottomNavigationBar: TimerPanel(onStop: _stopTimer),
       body: SafeArea(
         child: switch (rows) {
           AsyncValue(:final value?) => _body(context, value),
@@ -412,6 +448,9 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
               weightStep: _ex.weightStep);
       _fill(weight: d.weight, reps: d.reps, seconds: d.seconds,
           minutes: d.minutes, kcal: d.kcal);
+      final timed =
+          ref.read(timerProvider.notifier).exerciseTotal(_timerOwner);
+      if (timed != null) _fillElapsed(timed);
       _draftFor = target;
     }
 
@@ -504,6 +543,20 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
           ),
         const SizedBox(height: 4),
         ..._fields(),
+        if (editing == null &&
+            _ex.type != ExerciseType.strength &&
+            !_isMine(ref.watch(timerProvider)))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: OutlinedButton.icon(
+              key: const Key('timer-start'),
+              onPressed: _fieldDuration > Duration.zero
+                  ? _startExerciseTimer
+                  : null,
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Старт'),
+            ),
+          ),
         TextField(
           key: const Key('note'),
           controller: _note,

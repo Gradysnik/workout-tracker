@@ -41,6 +41,20 @@ final timerClockProvider =
 class TimerController extends Notifier<ActiveTimer?> {
   Timer? _expiry;
 
+  /// Последний отсчёт упражнения, дошедший до конца: его длительность ещё не
+  /// записана, и вернувшийся на экран должен увидеть её в поле.
+  ActiveTimer? _finished;
+
+  /// Длительность идущего или только что законченного отсчёта [owner].
+  Duration? exerciseTotal(String owner) {
+    final t = state?.kind == TimerKind.exercise ? state : _finished;
+    return t?.owner == owner ? t!.total : null;
+  }
+
+  void forget(String owner) {
+    if (_finished?.owner == owner) _finished = null;
+  }
+
   /// Обращения к сигналу идут строго по очереди, иначе «Стоп» во время запроса
   /// разрешения оставил бы запланированный сигнал.
   Future<void> _queue = Future.value();
@@ -59,6 +73,7 @@ class TimerController extends Notifier<ActiveTimer?> {
       required Duration total,
       required String title}) {
     if (state != null) _cancelSignal();
+    if (kind == TimerKind.exercise) _finished = null;
     final timer = ActiveTimer(
         kind: kind,
         owner: owner,
@@ -97,7 +112,10 @@ class TimerController extends Notifier<ActiveTimer?> {
     _expiry?.cancel();
     state = timer;
     // Сигнал не отменяется: он и должен прозвучать в этот момент.
-    _expiry = Timer(timer.remaining(_now()), () => state = null);
+    _expiry = Timer(timer.remaining(_now()), () {
+      if (timer.kind == TimerKind.exercise) _finished = timer;
+      state = null;
+    });
   }
 
   Future<T> _enqueue<T>(Future<T> Function() action) {
