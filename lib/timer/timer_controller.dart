@@ -20,6 +20,9 @@ enum TimerKind { rest, exercise }
 
 const _staleAfter = Duration(minutes: 1);
 
+/// Насколько может опоздать конец отдыха, чтобы следующий подход ещё начался.
+const _lateStart = Duration(seconds: 2);
+
 class ActiveTimer {
   const ActiveTimer({
     required this.kind,
@@ -28,6 +31,7 @@ class ActiveTimer {
     required this.endsAt,
     this.paused,
     this.job,
+    this.chain = false,
   });
   final TimerKind kind;
 
@@ -43,6 +47,10 @@ class ActiveTimer {
 
   /// Подход, который запишется по окончании отсчёта упражнения.
   final TimedSet? job;
+
+  /// Отдых после досчитанного подхода: по его окончании экран запускает
+  /// следующий.
+  final bool chain;
 
   Duration remaining(DateTime now) {
     if (paused != null) return paused!;
@@ -62,6 +70,7 @@ class ActiveTimer {
         endsAt: endsAt ?? this.endsAt,
         paused: paused == null ? this.paused : paused(),
         job: job ?? this.job,
+        chain: chain,
       );
 }
 
@@ -81,6 +90,22 @@ class AutoRecords extends Notifier<AutoRecord?> {
 
 final autoRecordProvider =
     NotifierProvider<AutoRecords, AutoRecord?>(AutoRecords.new);
+
+/// Сообщение экрану: отдых между отсчитанными подходами закончился на глазах.
+class RestOver {
+  RestOver(this.owner);
+  final String owner;
+}
+
+class RestOvers extends Notifier<RestOver?> {
+  @override
+  RestOver? build() => null;
+
+  void publish(RestOver event) => state = event;
+}
+
+final restOverProvider =
+    NotifierProvider<RestOvers, RestOver?>(RestOvers.new);
 
 /// Часы таймера; в тестах подменяются.
 final timerClockProvider =
@@ -273,6 +298,10 @@ class TimerController extends Notifier<ActiveTimer?> {
     // Если приложение проспало конец отсчёта, запоздалый сигнал только пугает.
     if (!_alerted.remove(timer.endsAt) && overdue <= _staleAfter) _play();
     if (timer.job != null) _complete(timer);
+    // Только на активном экране: после погашенного упражнение само не пойдёт.
+    if (timer.chain && !_background && overdue <= _lateStart) {
+      ref.read(restOverProvider.notifier).publish(RestOver(timer.owner));
+    }
   }
 
   /// Записывает отсчитанный подход и начинает отдых.
@@ -291,7 +320,11 @@ class TimerController extends Notifier<ActiveTimer?> {
       // Пока записывали, пользователь мог запустить другой отсчёт.
       if (state != null || !end.isAfter(_now())) return;
       _arm(ActiveTimer(
-          kind: TimerKind.rest, owner: timer.owner, total: rest, endsAt: end));
+          kind: TimerKind.rest,
+          owner: timer.owner,
+          total: rest,
+          endsAt: end,
+          chain: true));
       _screen(true);
     } catch (_) {
       // Записать не вышло: время остаётся в поле, запишет сам пользователь.

@@ -42,6 +42,7 @@ void main() {
     // Отдых начинается, даже если автозапуск после «Готово» выключен.
     expect(find.descendant(of: panel, matching: find.text('Отдых')), findsOneWidget);
     expect(h.signal.plays, hasLength(1));
+    await tapOn(t, find.text('Стоп'));
     await expire(t, const Duration(minutes: 4));
     expect(await logged(), hasLength(1));
   });
@@ -233,5 +234,59 @@ void main() {
     await tapOn(t, startButton);
     expect(find.text('Сигнала в фоне не будет'), findsOneWidget);
     await tapOn(t, find.text('Стоп'));
+  });
+
+  Finder panelText(String text) =>
+      find.descendant(of: panel, matching: find.text(text));
+
+  testWidgets('после отдыха сам начинается следующий подход — до последнего', (t) async {
+    await open(t, plank);
+    await tapOn(t, startButton);
+    for (var set = 1; set <= 3; set++) {
+      await expire(t, const Duration(seconds: 41));
+      expect(await logged(), hasLength(set));
+      expect(panelText('Отдых'), findsOneWidget);
+      await expire(t, const Duration(seconds: 180));
+      expect(panelText('Упражнение'), set < 3 ? findsOneWidget : findsNothing);
+    }
+    await expire(t, const Duration(minutes: 5));
+    expect((await logged()).map((r) => (r.setNo, r.seconds)),
+        [(1, 40), (2, 40), (3, 40)]);
+  });
+
+  testWidgets('с погашенным экраном следующий подход не начинается', (t) async {
+    await open(t, plank);
+    await tapOn(t, startButton);
+    await expire(t, const Duration(seconds: 41));
+    await lifecycle(t, hidden);
+    await t.pump(const Duration(seconds: 200));
+    await lifecycle(t, visible);
+    await t.pumpAndSettle();
+    expect(panel, findsNothing);
+    await expire(t, const Duration(minutes: 2));
+    expect(await logged(), hasLength(1));
+  });
+
+  testWidgets('на другом экране следующий подход не начинается', (t) async {
+    await h.pump(t, const Scaffold(body: TodayScreen()));
+    await h.program.replace(const [plank, bench], const []);
+    await t.pumpAndSettle();
+    await tapOn(t, find.text('Планка'));
+    await tapOn(t, startButton);
+    await expire(t, const Duration(seconds: 41));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await expire(t, const Duration(seconds: 200));
+    await expire(t, const Duration(minutes: 2));
+    expect(await logged(), hasLength(1));
+    expect(h.signal.screenOn, isFalse);
+  });
+
+  testWidgets('отдых после ручного «Готово» подход не запускает', (t) async {
+    await const TimerSettings(restEnabled: true).save(h.meta);
+    await open(t, plank);
+    await tapOn(t, find.text('Готово — подход 1'));
+    await expire(t, const Duration(seconds: 200));
+    expect(panel, findsNothing);
   });
 }

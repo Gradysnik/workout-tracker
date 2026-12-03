@@ -198,6 +198,11 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   }
 
   void _startExerciseTimer() {
+    _runExerciseTimer();
+    _askPermission();
+  }
+
+  void _runExerciseTimer() {
     ref.read(timerProvider.notifier).start(TimerKind.exercise,
         owner: _timerOwner,
         total: _fieldDuration,
@@ -206,7 +211,6 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
             date: widget.date,
             kcal: _kcal.round(),
             note: _note.text));
-    _askPermission();
   }
 
   /// Отсчёт записал подход сам: форма переходит к следующему.
@@ -216,6 +220,20 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
     if (record.openSummary && (ModalRoute.of(context)?.isCurrent ?? false)) {
       _openSummary(replace: false);
     }
+  }
+
+  /// Отдых после отсчитанного подхода кончился: начинается следующий, если
+  /// экран открыт и подходы ещё остались.
+  Future<void> _onRestOver(RestOver? event) async {
+    if (event == null || event.owner != _timerOwner) return;
+    final plan = await _freshPlan();
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    final key = exerciseKey(_ex.name);
+    if (plan.any((s) => exerciseKey(s.exercise.name) == key && s.done)) return;
+    if (_editing != null || _fieldDuration <= Duration.zero) return;
+    // Пока читали план, пользователь мог запустить отсчёт сам.
+    if (ref.read(timerProvider) != null) return;
+    _runExerciseTimer();
   }
 
   Duration get _fieldDuration => Duration(
@@ -475,6 +493,7 @@ class _ExerciseScreenState extends ConsumerState<ExerciseScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen(autoRecordProvider, (_, record) => _onAutoRecord(record));
+    ref.listen(restOverProvider, (_, event) => _onRestOver(event));
     final rows = ref.watch(_rowsProvider(
         (key: exerciseKey(_ex.name), date: dateOnly(widget.date))));
     return Scaffold(
