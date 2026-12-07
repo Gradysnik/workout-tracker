@@ -50,10 +50,10 @@ void main() {
     expect(find.descendant(of: panel, matching: find.text('3:00')), findsOneWidget);
     await t.pump(const Duration(seconds: 60));
     expect(find.text('2:00'), findsOneWidget);
-    await t.tap(find.text('+30 с'));
+    await t.tap(find.byKey(const Key('timer-extend')));
     await t.pump();
     expect(find.text('2:30'), findsOneWidget);
-    await t.tap(find.text('Стоп'));
+    await t.tap(find.byKey(const Key('timer-stop')));
     await t.pumpAndSettle();
     expect(panel, findsNothing);
     expect(h.signal.plays, isEmpty);
@@ -105,12 +105,18 @@ void main() {
 
   testWidgets('отказ от открытой вручную дроп-части не перезапускает отдых', (t) async {
     await enable();
+    for (var i = 1; i <= 3; i++) {
+      await h.journal.upsert(jr(17, seatedRow, i, w: 60, r: 10));
+    }
+    await h.journal.delete((await h.journal.rowsOn(nov(10)))
+        .firstWhere((r) => r.partNo == 2)
+        .id);
+    await h.program.replace(const [seatedRow, pulldown], const []);
+    await h.journal.upsert(jr(17, seatedRow, 4, w: 60, r: 10));
     await open(t, seatedRow);
-    await tapText(t, 'Готово — подход 1');
-    await t.pump(const Duration(seconds: 60));
     await tapText(t, '+ часть дроп-сета');
-    await tapText(t, 'К подходу 2');
-    expect(find.text('Готово — подход 2'), findsOneWidget);
+    await tapText(t, 'Без дроп-части');
+    expect(find.text('Готово — подход 5'), findsOneWidget);
     expect(find.descendant(of: panel, matching: find.text('3:00')), findsNothing);
   });
 
@@ -223,7 +229,7 @@ void main() {
     await openForm(t);
     expect(find.byKey(const Key('rest-enabled')), findsNothing);
     await tapInForm(t, find.byKey(const Key('ex-ok')));
-    await tapText(t, 'Готово');
+    await tapText(t, 'Готово без таймера');
     expect(panel, findsNothing);
   });
 
@@ -262,6 +268,6 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await t.pumpAndSettle();
     expect(t.getCenter(find.byKey(const Key('note'))).dy,
-        greaterThan(t.getCenter(find.byKey(const Key('finish-exercise'))).dy));
+        greaterThan(t.getCenter(find.byKey(const Key('next-exercise'))).dy));
   });
 }

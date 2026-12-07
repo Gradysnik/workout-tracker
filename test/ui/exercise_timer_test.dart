@@ -41,10 +41,10 @@ void main() {
     expect(startButton, findsNothing);
     await expire(t, const Duration(seconds: 41));
     expect((await logged()).map((r) => (r.setNo, r.seconds)), [(1, 40)]);
-    expect(find.text('Готово — подход 2'), findsOneWidget);
+    expect(find.textContaining('подход 2 из 3'), findsOneWidget);
     expect(find.descendant(of: panel, matching: find.text('Отдых')), findsOneWidget);
     expect(h.signal.plays, hasLength(1));
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
     await expire(t, const Duration(minutes: 4));
     expect(await logged(), hasLength(1));
   });
@@ -92,10 +92,10 @@ void main() {
     await tapOn(t, startButton);
     await t.pump(const Duration(seconds: 10));
     await tapOn(t, find.byKey(const Key('timer-pause')));
-    await tapOn(t, find.text('+30 с'));
+    await tapOn(t, find.byKey(const Key('timer-extend')));
     expect(find.descendant(of: panel, matching: find.text('1:00')), findsOneWidget);
     await t.pump(const Duration(minutes: 2));
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
     expect(value(t, 'seconds'), '10');
   });
 
@@ -103,7 +103,7 @@ void main() {
     await open(t, plank);
     await tapOn(t, startButton);
     await t.pump(const Duration(seconds: 25));
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
     expect(value(t, 'seconds'), '25');
     expect(await h.journal.rowsOn(nov(17)), isEmpty);
   });
@@ -113,7 +113,7 @@ void main() {
     await tapOn(t, startButton);
     expect(find.text('5:00'), findsOneWidget);
     await t.pump(const Duration(seconds: 90));
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
     expect(value(t, 'minutes'), '1,5');
   });
 
@@ -135,7 +135,7 @@ void main() {
     await tapOn(t, find.text('Готово — подход 1'));
     expect(find.descendant(of: panel, matching: find.text('Отдых')), findsOneWidget);
     await tapOn(t, startButton);
-    expect(find.descendant(of: panel, matching: find.text('Упражнение')), findsOneWidget);
+    expect(find.descendant(of: panel, matching: find.text('подход 2')), findsOneWidget);
   });
 
   for (final wait in [const Duration(seconds: 10), const Duration(seconds: 50)]) {
@@ -154,10 +154,10 @@ void main() {
       if (wait.inSeconds < 45) {
         expect(value(t, 'seconds'), '45');
         expect(panel, findsOneWidget);
-        await tapOn(t, find.text('Стоп'));
+        await tapOn(t, find.byKey(const Key('timer-stop')));
       } else {
         expect((await logged()).single.seconds, 45);
-        expect(find.text('Готово — подход 2'), findsOneWidget);
+        expect(find.textContaining('подход 2 из 3'), findsOneWidget);
       }
     });
   }
@@ -173,7 +173,7 @@ void main() {
     await t.pumpAndSettle();
     await tapOn(t, find.text('Жим гантелей лёжа'));
     await t.pump(const Duration(seconds: 25));
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
     await minimizeTimer(t);
     await t.pageBack();
     await t.pumpAndSettle();
@@ -221,7 +221,7 @@ void main() {
     final left = find.descendant(of: panel, matching: find.textContaining(RegExp(r'^1:5|^2:0')));
     expect(left, findsOneWidget);
     expect(h.signal.plays, isEmpty);
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
   });
 
   testWidgets('последний подход тренировки: второго уведомления нет', (t) async {
@@ -231,7 +231,7 @@ void main() {
     await lifecycle(t, hidden);
     expect(h.signal.alerts.map((a) => a.title), ['Время вышло: Гребной тренажёр']);
     await lifecycle(t, visible);
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
   });
 
   testWidgets('без разрешения — предупреждение при запуске', (t) async {
@@ -239,7 +239,7 @@ void main() {
     await open(t, plank);
     await tapOn(t, startButton);
     expect(find.text('Сигнала в фоне не будет'), findsOneWidget);
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
   });
 
   Finder panelText(String text) =>
@@ -253,7 +253,8 @@ void main() {
       expect(await logged(), hasLength(set));
       expect(panelText('Отдых'), findsOneWidget);
       await expire(t, const Duration(seconds: 180));
-      expect(panelText('Упражнение'), set < 3 ? findsOneWidget : findsNothing);
+      expect(panelText('подход ${set + 1}'),
+          set < 3 ? findsOneWidget : findsNothing);
     }
     await expire(t, const Duration(minutes: 5));
     expect((await logged()).map((r) => (r.setNo, r.seconds)),
@@ -292,7 +293,7 @@ void main() {
   testWidgets('отдых после ручного «Готово» подход не запускает', (t) async {
     await RestStore(h.meta).set(plank, const RestSettings(enabled: true));
     await open(t, plank);
-    await tapOn(t, find.text('Готово — подход 1'));
+    await tapOn(t, find.text('Готово без таймера'));
     await expire(t, const Duration(seconds: 200));
     expect(panel, findsNothing);
   });

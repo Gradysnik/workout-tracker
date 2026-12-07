@@ -1,7 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:workout_tracker/domain/exercise_key.dart';
-import 'package:workout_tracker/domain/finished.dart';
 import 'package:workout_tracker/providers.dart';
 import 'package:workout_tracker/sheets/sync_service.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
@@ -50,14 +48,41 @@ void main() {
     expect(find.byIcon(Icons.timelapse), findsOneWidget);
   });
 
-  testWidgets('закрытое вручную упражнение — с галочкой и в счёте выполненных', (t) async {
-    await h.journal.upsert(jr(17, pulldown, 1, w: 60, r: 10));
-    await setFinished(h.meta, nov(17), exerciseKey(pulldown.name), true);
+  final finish = find.byKey(const Key('finish-workout'));
+  final question = find.text('Есть ещё незаконченные упражнения, ты что слабак?');
+
+  testWidgets('без записанных подходов кнопки завершения нет', (t) async {
     await h.pump(t, const Scaffold(body: TodayScreen()));
-    expect(find.descendant(of: tile('Тяга верхнего блока'),
-        matching: find.byIcon(Icons.check_circle)), findsOneWidget);
-    expect(find.byIcon(Icons.timelapse), findsNothing);
-    expect(find.textContaining('1 из 3 выполнено'), findsOneWidget);
+    expect(finish, findsNothing);
+  });
+
+  testWidgets('с незаконченными упражнениями завершение переспрашивает', (t) async {
+    await h.journal.upsert(jr(17, pulldown, 1, w: 60, r: 10));
+    await h.pump(t, const Scaffold(body: TodayScreen()));
+    await t.ensureVisible(finish);
+    await t.tap(finish);
+    await t.pumpAndSettle();
+    expect(question, findsOneWidget);
+    await t.tap(find.text('Нет, доделаю'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('summary-title')), findsNothing);
+    await t.tap(finish);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Да, завершить'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('summary-title')), findsOneWidget);
+  });
+
+  testWidgets('когда всё выполнено, итог открывается сразу', (t) async {
+    await h.program.replace(const [pulldown], const []);
+    for (var i = 1; i <= 4; i++) {
+      await h.journal.upsert(jr(17, pulldown, i, w: 60, r: 10));
+    }
+    await h.pump(t, const Scaffold(body: TodayScreen()));
+    await t.tap(finish);
+    await t.pumpAndSettle();
+    expect(question, findsNothing);
+    expect(find.byKey(const Key('summary-title')), findsOneWidget);
   });
 
   testWidgets('выполненное упражнение отмечено галочкой и показывает сегодняшние подходы', (t) async {

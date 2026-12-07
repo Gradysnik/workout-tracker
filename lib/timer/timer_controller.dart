@@ -76,9 +76,13 @@ class ActiveTimer {
 
 /// Сообщение экрану: подход записан по окончании отсчёта.
 class AutoRecord {
-  const AutoRecord(this.owner, {required this.openSummary});
+  const AutoRecord(this.owner,
+      {required this.openSummary, required this.completed});
   final String owner;
   final bool openSummary;
+
+  /// Это был последний заданный подход упражнения.
+  final bool completed;
 }
 
 class AutoRecords extends Notifier<AutoRecord?> {
@@ -314,7 +318,8 @@ class TimerController extends Notifier<ActiveTimer?> {
       final result = await recordTimedSet(ref, timer.job!, timer.total);
       if (!ref.mounted) return;
       ref.read(autoRecordProvider.notifier).publish(AutoRecord(timer.owner,
-          openSummary: result.workoutDone && result.completedExercise));
+          openSummary: result.workoutDone && result.completedExercise,
+          completed: result.completedExercise));
       if (result.workoutDone) return;
       final own = await ref.read(restStoreProvider).of(timer.job!.exercise);
       if (!ref.mounted || own == null || !own.enabled) return;
