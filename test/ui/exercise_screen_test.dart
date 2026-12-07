@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workout_tracker/domain/exercise_key.dart';
-import 'package:workout_tracker/domain/finished.dart';
 import 'package:workout_tracker/domain/models.dart';
 import 'package:workout_tracker/ui/exercise_screen.dart';
 import 'package:workout_tracker/ui/progress_screen.dart';
@@ -66,10 +65,8 @@ void main() {
 
   testWidgets('часть дроп-сета добавляется к последнему подходу', (t) async {
     await open(t, seatedRow);
-    expect(find.text('+ часть дроп-сета'), findsNothing);
-    await tapText(t, 'Готово — подход 1');
-    await tapText(t, '+ часть дроп-сета');
-    // Кнопка только открывает форму: на шаг легче записанной части.
+    await tapText(t, 'Готово + дроп');
+    // Следом форма части: на шаг легче записанной.
     expect(await today(seatedRow), hasLength(1));
     expect((value(t, 'weight'), value(t, 'reps')), ('35', '10'));
     await tapText(t, 'Готово — дроп-часть 2');
@@ -113,7 +110,7 @@ void main() {
     await open(t, plank);
     expect(value(t, 'seconds'), '40');
     expect(find.byKey(const Key('stepper-weight')), findsNothing);
-    await tapText(t, 'Готово — подход 1');
+    await tapText(t, 'Готово без таймера');
     final r = (await today(plank)).single;
     expect((r.seconds, r.weight, r.reps), (40, null, null));
   });
@@ -123,7 +120,7 @@ void main() {
     expect((value(t, 'minutes'), value(t, 'kcal')), ('5', '71'));
     await t.tap(inField('kcal', find.byIcon(Icons.add)));
     await t.pump();
-    await tapText(t, 'Готово');
+    await tapText(t, 'Готово без таймера');
     final r = (await today(rowing)).single;
     expect((r.minutes, r.kcal, r.weight), (5.0, 72, null));
   });
@@ -253,7 +250,7 @@ void main() {
   testWidgets('последний подход последнего упражнения — итог тренировки', (t) async {
     await h.program.replace(const [rowing], const []);
     await open(t, rowing);
-    await tapText(t, 'Готово');
+    await tapText(t, 'Готово без таймера');
     await t.pumpAndSettle();
     expect(find.byKey(const Key('summary-title')), findsOneWidget);
     expect(find.text('Тренировка окончена, ты красавчик! 💪'), findsOneWidget);
@@ -282,7 +279,8 @@ void main() {
     await tapText(t, 'Готово — дроп-часть 2');
     final last = (await today(seatedRow)).last;
     expect((last.setNo, last.partNo, last.weight, last.reps), (4, 2, 40.0, 10));
-    expect(find.text('Готово — подход 5'), findsOneWidget);
+    // Последний подход закрыт — открылось пропущенное кардио.
+    expect(value(t, 'minutes'), '5');
   });
 
   testWidgets('дроп-часть можно пропустить и перейти к подходу', (t) async {
@@ -331,46 +329,4 @@ void main() {
       expect(find.byKey(const Key('summary-title')), findsOneWidget);
     });
   }
-
-  Future<void> tapFinish(WidgetTester t) async {
-    final button = find.byKey(const Key('finish-exercise'));
-    await t.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).first);
-    await t.tap(button);
-    await t.pumpAndSettle();
-  }
-
-  testWidgets('«Закончить упражнение» ставит отметку и открывает следующее', (t) async {
-    await open(t, seatedRow);
-    await tapFinish(t);
-    expect(await loadFinished(h.meta, nov(17)), {exerciseKey(seatedRow.name)});
-    expect(value(t, 'minutes'), '5');
-    expect(await today(seatedRow), isEmpty);
-  });
-
-  testWidgets('закрытие последнего невыполненного открывает итог', (t) async {
-    await h.program.replace(const [pulldown], const []);
-    await open(t, pulldown);
-    await tapFinish(t);
-    expect(find.byKey(const Key('summary-title')), findsOneWidget);
-  });
-
-  testWidgets('закрытое упражнение можно вернуть в работу', (t) async {
-    await setFinished(h.meta, nov(17), exerciseKey(pulldown.name), true);
-    await open(t, pulldown);
-    await t.scrollUntilVisible(find.text('Вернуть в работу'), 200,
-        scrollable: find.byType(Scrollable).first);
-    await tapFinish(t);
-    expect(await loadFinished(h.meta, nov(17)), isEmpty);
-    expect(find.text('Закончить упражнение'), findsOneWidget);
-  });
-
-  testWidgets('у выполненного по подходам кнопки закрытия нет', (t) async {
-    for (var i = 1; i <= 4; i++) {
-      await h.journal.upsert(jr(17, pulldown, i, w: 60, r: 10));
-    }
-    await open(t, pulldown);
-    await t.drag(find.byType(Scrollable).first, const Offset(0, -2000));
-    await t.pumpAndSettle();
-    expect(find.byKey(const Key('finish-exercise')), findsNothing);
-  });
 }

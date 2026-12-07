@@ -33,8 +33,12 @@ void main() {
     await openPlank(t);
     expect(big, findsOneWidget);
     expect(panel, findsNothing);
-    expect(inBig('Упражнение'), findsOneWidget);
-    expect(inBig('Планка · подход 1'), findsOneWidget);
+    expect(inBig('Планка'), findsOneWidget);
+    expect(inBig('подход 1'), findsOneWidget);
+    // Кнопки одного вида: значок и подпись.
+    for (final label in ['+30 с', 'Пауза', 'Стоп']) {
+      expect(inBig(label), findsOneWidget);
+    }
     expect(inBig('0:40'), findsOneWidget);
     final ring = t.widget<CircularProgressIndicator>(
         find.descendant(of: big, matching: find.byType(CircularProgressIndicator)));
@@ -64,9 +68,9 @@ void main() {
     await openPlank(t);
     await tapOn(t, find.byKey(const Key('timer-pause')));
     await t.pump(const Duration(seconds: 100));
-    await tapOn(t, find.text('+30 с'));
+    await tapOn(t, find.byKey(const Key('timer-extend')));
     expect(inBig('1:10'), findsOneWidget);
-    await tapOn(t, find.text('Стоп'));
+    await tapOn(t, find.byKey(const Key('timer-stop')));
     expect(big, findsNothing);
     expect(panel, findsNothing);
   });
@@ -86,6 +90,14 @@ void main() {
     await tapOn(t, find.byKey(const Key('timer-minimize')));
     await tapOn(t, find.text('Готово — подход 2'));
     expect(big, findsOneWidget);
+  });
+
+  testWidgets('у отсчёта с одним подходом номер не пишется', (t) async {
+    await h.pump(t, ExerciseScreen(exercise: rowing, date: nov(17)));
+    await tapOn(t, find.byKey(const Key('timer-start')));
+    expect(inBig('Гребной тренажёр'), findsOneWidget);
+    expect(find.descendant(of: big, matching: find.textContaining('подход')),
+        findsNothing);
   });
 
   testWidgets('идущий таймер на другом упражнении показан панелью', (t) async {

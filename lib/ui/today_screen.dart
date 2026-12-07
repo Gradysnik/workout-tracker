@@ -6,6 +6,7 @@ import '../providers.dart';
 import 'exercise_screen.dart';
 import 'format.dart';
 import 'program_editor_screen.dart';
+import 'summary_screen.dart';
 
 const doneColor = Color(0xFF4ADE80);
 const partialColor = Color(0xFFFACC15);
@@ -61,6 +62,32 @@ class _Body extends ConsumerWidget {
     await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => ProgramEditorScreen(
             program: program, schedule: schedule, focus: workout)));
+  }
+
+  /// Открывает итог; с невыполненными упражнениями сначала переспрашивает.
+  /// Ничего не сохраняет: тренировку можно доделать и после этого.
+  Future<void> _finish(BuildContext context, String workout) async {
+    if (!data.exercises.every((e) => e.done)) {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          content: Text('Есть ещё незаконченные упражнения, ты что слабак?',
+              style: Theme.of(context).textTheme.titleMedium),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Да, завершить')),
+            FilledButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Нет, доделаю')),
+          ],
+        ),
+      );
+      if (sure != true || !context.mounted) return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) =>
+            WorkoutSummaryScreen(workout: workout, date: data.date)));
   }
 
   @override
@@ -133,6 +160,18 @@ class _Body extends ConsumerWidget {
           ),
         const SizedBox(height: 8),
         for (final e in data.exercises) _ExerciseTile(e, data.date),
+        if (data.exercises.any((e) => e.setsDone > 0))
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: FilledButton.tonalIcon(
+              key: const Key('finish-workout'),
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52)),
+              onPressed: () => _finish(context, workout),
+              icon: const Icon(Icons.flag),
+              label: const Text('Завершить тренировку'),
+            ),
+          ),
       ],
     );
   }

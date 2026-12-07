@@ -29,7 +29,6 @@ class TimedSet {
 Future<({bool workoutDone, bool completedExercise})> recordTimedSet(
     Ref ref, TimedSet job, Duration total) async {
   final journal = ref.read(journalStoreProvider);
-  final meta = ref.read(metaStoreProvider);
   final programStore = ref.read(programStoreProvider);
   final sync = ref.read(syncRunnerProvider);
   final e = job.exercise;
@@ -54,7 +53,7 @@ Future<({bool workoutDone, bool completedExercise})> recordTimedSet(
   ));
   sync.schedule();
   final plan = await loadExercises(
-      journal, meta, await programStore.program(), e.workout, date);
+      journal, await programStore.program(), e.workout, date);
   return (
     workoutDone: plan.every((s) => s.done),
     completedExercise: plan.any(
@@ -69,11 +68,10 @@ Future<bool> wouldFinishWorkout(Ref ref, TimedSet job) async {
   final key = exerciseKey(e.name);
   final plan = await loadExercises(
       ref.read(journalStoreProvider),
-      ref.read(metaStoreProvider),
       await ref.read(programStoreProvider).program(),
       e.workout,
       dateOnly(job.date));
   return plan.every((s) => exerciseKey(s.exercise.name) == key
-      ? s.closed || s.setsDone + 1 >= s.exercise.sets
+      ? s.setsDone + 1 >= s.exercise.sets
       : s.done);
 }

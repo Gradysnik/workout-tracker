@@ -11,7 +11,7 @@ final _summaryProvider = FutureProvider.autoDispose
     .family<WorkoutSummary, ({String workout, DateTime date})>((ref, arg) async {
   final program = await ref.watch(programStoreProvider).program();
   final statuses = await loadExercises(
-      ref.watch(journalStoreProvider), ref.watch(metaStoreProvider), program,
+      ref.watch(journalStoreProvider), program,
       arg.workout, dateOnly(arg.date));
   return summarize([
     for (final s in statuses)

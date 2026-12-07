@@ -38,7 +38,7 @@ mixin _Ticking<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 }
 
-/// Идущий таймер полосой внизу: остаток, пауза, «+30 с» и «Стоп». Без таймера
+/// Идущий таймер полосой внизу: остаток, «+30 с», пауза и «Стоп». Без таймера
 /// не занимает места.
 class TimerPanel extends ConsumerStatefulWidget {
   const TimerPanel({super.key, this.onStop, this.onExpand});
@@ -87,15 +87,8 @@ class _TimerPanelState extends ConsumerState<TimerPanel> with _Ticking {
                   ),
                 ),
               ),
-              _PauseButton(timer),
-              TextButton(
-                onPressed: () => controller.extend(const Duration(seconds: 30)),
-                child: const Text('+30 с'),
-              ),
-              TextButton(
-                onPressed: widget.onStop ?? controller.stop,
-                child: const Text('Стоп'),
-              ),
+              _TimerButtons(
+                  timer: timer, onStop: widget.onStop ?? controller.stop),
             ],
           ),
         ),
@@ -104,29 +97,105 @@ class _TimerPanelState extends ConsumerState<TimerPanel> with _Ticking {
   }
 }
 
-class _PauseButton extends ConsumerWidget {
-  const _PauseButton(this.timer, {this.large = false});
+/// «+30 с», пауза и «Стоп» одного вида. [large] — крупные, с подписями.
+class _TimerButtons extends ConsumerWidget {
+  const _TimerButtons(
+      {required this.timer, required this.onStop, this.large = false});
   final ActiveTimer timer;
+  final VoidCallback onStop;
   final bool large;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(timerProvider.notifier);
     final running = timer.paused == null;
-    final onPressed = running ? controller.pause : controller.resume;
-    final icon = Icon(running ? Icons.pause : Icons.play_arrow);
-    const key = Key('timer-pause');
-    final tooltip = running ? 'Пауза' : 'Дальше';
-    return large
-        ? IconButton.filled(
-            key: key,
-            tooltip: tooltip,
-            iconSize: 48,
-            padding: const EdgeInsets.all(20),
-            onPressed: onPressed,
-            icon: icon)
-        : IconButton(
-            key: key, tooltip: tooltip, onPressed: onPressed, icon: icon);
+    final buttons = [
+      _RoundButton(
+          key: const Key('timer-extend'),
+          icon: Icons.more_time,
+          label: '+30 с',
+          large: large,
+          onPressed: () => controller.extend(const Duration(seconds: 30))),
+      _RoundButton(
+          key: const Key('timer-pause'),
+          icon: running ? Icons.pause : Icons.play_arrow,
+          label: running ? 'Пауза' : 'Дальше',
+          large: large,
+          main: true,
+          onPressed: running ? controller.pause : controller.resume),
+      _RoundButton(
+          key: const Key('timer-stop'),
+          icon: Icons.stop,
+          label: 'Стоп',
+          large: large,
+          onPressed: onStop),
+    ];
+    return Row(
+      mainAxisSize: large ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: buttons,
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton(
+      {super.key,
+      required this.icon,
+      required this.label,
+      required this.onPressed,
+      required this.large,
+      this.main = false});
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+  final bool large;
+
+  /// Средняя кнопка — крупнее и ярче соседних.
+  final bool main;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fill = main ? scheme.primary : scheme.secondaryContainer;
+    final ink = main ? scheme.onPrimary : scheme.onSecondaryContainer;
+    if (!large) {
+      return IconButton(
+        tooltip: label,
+        style: IconButton.styleFrom(
+            backgroundColor: fill, foregroundColor: ink),
+        onPressed: onPressed,
+        icon: Icon(icon),
+      );
+    }
+    final size = main ? 88.0 : 64.0;
+    // Касаются и значка, и подписи под ним.
+    return InkWell(
+      borderRadius: BorderRadius.circular(24),
+      onTap: onPressed,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 88,
+              child: Center(
+                child: Container(
+                  width: size,
+                  height: size,
+                  decoration:
+                      BoxDecoration(color: fill, shape: BoxShape.circle),
+                  child: Icon(icon, color: ink, size: main ? 48 : 30),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(label, style: Theme.of(context).textTheme.labelLarge),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -134,10 +203,12 @@ class _PauseButton extends ConsumerWidget {
 class BigTimer extends ConsumerStatefulWidget {
   const BigTimer(
       {super.key,
+      required this.title,
       required this.subtitle,
       required this.onMinimize,
       required this.onStop});
 
+  final String title;
   final String subtitle;
   final VoidCallback onMinimize;
   final VoidCallback onStop;
@@ -152,7 +223,6 @@ class _BigTimerState extends ConsumerState<BigTimer> with _Ticking {
     final timer = ref.watch(timerProvider);
     if (timer == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final controller = ref.read(timerProvider.notifier);
     final left = timer.remaining(ref.read(timerClockProvider)());
     final share = timer.total > Duration.zero
         ? left.inMilliseconds / timer.total.inMilliseconds
@@ -173,7 +243,14 @@ class _BigTimerState extends ConsumerState<BigTimer> with _Ticking {
                 icon: const Icon(Icons.keyboard_arrow_down),
               ),
             ),
-            Text(_kindLabel(timer), style: theme.textTheme.headlineMedium),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(widget.title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.headlineMedium),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
               child: Text(widget.subtitle,
@@ -212,22 +289,9 @@ class _BigTimerState extends ConsumerState<BigTimer> with _Ticking {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  FilledButton.tonal(
-                    onPressed: () =>
-                        controller.extend(const Duration(seconds: 30)),
-                    child: const Text('+30 с'),
-                  ),
-                  _PauseButton(timer, large: true),
-                  FilledButton.tonal(
-                    onPressed: widget.onStop,
-                    child: const Text('Стоп'),
-                  ),
-                ],
-              ),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              child: _TimerButtons(
+                  timer: timer, onStop: widget.onStop, large: true),
             ),
           ],
         ),
